@@ -22,11 +22,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -F @clary/tests-e2e-web exec playwright install --with-deps chromium
+      # Clinic va admin dev serverlarini Playwright webServer o'zi ko'taradi
+      # (tests/e2e-web/playwright.config.ts). Landing — faqat BASE_URL_LANDING bilan.
       - run: pnpm -F @clary/tests-e2e-web test
         env:
-          BASE_URL_APP: http://localhost:5173
-          BASE_URL_ADMIN: http://localhost:5174
-          BASE_URL_LANDING: http://localhost:4321
+          CI: 'true'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
