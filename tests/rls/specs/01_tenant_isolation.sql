@@ -1,15 +1,21 @@
 -- =============================================================================
 -- pgTAP: klinika A foydalanuvchisi klinika B ma'lumotini KO'RMAYDI va O'ZGARTIRA
--- OLMAYDI (RLS). Supabase lokal stekida (CI) barcha migratsiyalardan keyin.
+-- OLMAYDI. Supabase lokal stekida (CI) barcha migratsiyalardan keyin.
 -- =============================================================================
--- Uslub: tayyorgarlik postgres nomidan (session_replication_role=replica —
--- FK/triggerlar o'chiq, auth.users shart emas). Tekshiruv `authenticated`
--- roli + JWT claim bilan; natijalar shu rol yaratgan temp jadvalga yoziladi,
--- pgTAP tasdiqlari esa RESET ROLE dan keyin (pgTAP o'z temp jadvalini
--- postgres nomidan yaratadi — boshqa rol unga yoza olmaydi).
+-- Ikki qatlam to'g'ri hisoblanadi:
+--   • RLS filtrlaydi (0 qator), yoki
+--   • `authenticated` rolida jadvalga umuman huquq yo'q ('denied') — bu yanada
+--     qattiq: brauzer bemorlar jadvaliga to'g'ridan-to'g'ri kira olmaydi, faqat
+--     API (service_role + tenant guard) orqali.
+-- Faqat begona qatorni ko'rish/o'zgartirish (1 yoki 'allowed') — XATO.
+--
+-- Uslub: tayyorgarlik postgres nomidan (session_replication_role=replica — FK/
+-- triggerlar o'chiq). Tekshiruv `authenticated`/`anon` roli + JWT claim bilan,
+-- har probe DO blokida (huquq xatosi ushlanadi); natija rol yaratgan temp
+-- jadvalga; pgTAP tasdiqlari RESET ROLE dan keyin.
 -- =============================================================================
 BEGIN;
-SELECT plan(8);
+SELECT plan(7);
 
 SET LOCAL session_replication_role = replica;
 INSERT INTO clinics (id, slug, name) VALUES
@@ -28,34 +34,60 @@ SELECT set_config(
 );
 SET LOCAL ROLE authenticated;
 CREATE TEMP TABLE rls_res (k text PRIMARY KEY, v text);
-INSERT INTO rls_res VALUES
-  ('own_patient',   (SELECT count(*) FROM patients WHERE id = 'a0000000-0000-0000-0000-00000000000a')::text),
-  ('other_patient', (SELECT count(*) FROM patients WHERE id = 'b0000000-0000-0000-0000-00000000000b')::text),
-  ('other_clinic',  (SELECT count(*) FROM clinics  WHERE id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')::text);
+
 DO $$
+DECLARE n bigint;
 BEGIN
-  INSERT INTO patients (clinic_id, full_name, created_by)
-  VALUES ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'Hack', 'a1111111-1111-1111-1111-111111111111');
-  INSERT INTO rls_res VALUES ('cross_insert', 'allowed');
-EXCEPTION WHEN insufficient_privilege THEN
-  INSERT INTO rls_res VALUES ('cross_insert', 'blocked');
+  BEGIN
+    SELECT count(*) INTO n FROM patients WHERE id = 'b0000000-0000-0000-0000-00000000000b';
+    INSERT INTO rls_res VALUES ('other_patient', n::text);
+  EXCEPTION WHEN insufficient_privilege THEN
+    INSERT INTO rls_res VALUES ('other_patient', 'denied');
+  END;
+
+  BEGIN
+    SELECT count(*) INTO n FROM clinics WHERE id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    INSERT INTO rls_res VALUES ('other_clinic', n::text);
+  EXCEPTION WHEN insufficient_privilege THEN
+    INSERT INTO rls_res VALUES ('other_clinic', 'denied');
+  END;
+
+  BEGIN
+    INSERT INTO patients (clinic_id, full_name, created_by)
+    VALUES ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'Hack', 'a1111111-1111-1111-1111-111111111111');
+    INSERT INTO rls_res VALUES ('cross_insert', 'allowed');
+  EXCEPTION WHEN insufficient_privilege THEN
+    INSERT INTO rls_res VALUES ('cross_insert', 'denied');
+  END;
+
+  BEGIN
+    UPDATE patients SET full_name = 'Hacked' WHERE id = 'b0000000-0000-0000-0000-00000000000b';
+    GET DIAGNOSTICS n = ROW_COUNT;
+    INSERT INTO rls_res VALUES ('cross_update', n::text);
+  EXCEPTION WHEN insufficient_privilege THEN
+    INSERT INTO rls_res VALUES ('cross_update', 'denied');
+  END;
+
+  BEGIN
+    DELETE FROM patients WHERE id = 'b0000000-0000-0000-0000-00000000000b';
+    GET DIAGNOSTICS n = ROW_COUNT;
+    INSERT INTO rls_res VALUES ('cross_delete', n::text);
+  EXCEPTION WHEN insufficient_privilege THEN
+    INSERT INTO rls_res VALUES ('cross_delete', 'denied');
+  END;
 END $$;
-WITH u AS (
-  UPDATE patients SET full_name = 'Hacked' WHERE id = 'b0000000-0000-0000-0000-00000000000b' RETURNING 1
-)
-INSERT INTO rls_res VALUES ('cross_update', (SELECT count(*) FROM u)::text);
-WITH d AS (
-  DELETE FROM patients WHERE id = 'b0000000-0000-0000-0000-00000000000b' RETURNING 1
-)
-INSERT INTO rls_res VALUES ('cross_delete', (SELECT count(*) FROM d)::text);
 RESET ROLE;
 
-SELECT is((SELECT v FROM rls_res WHERE k = 'own_patient'), '1', 'A o''z bemorini ko''radi');
-SELECT is((SELECT v FROM rls_res WHERE k = 'other_patient'), '0', 'A klinika B bemorini KO''RMAYDI');
-SELECT is((SELECT v FROM rls_res WHERE k = 'other_clinic'), '0', 'A klinika B ni KO''RMAYDI');
-SELECT is((SELECT v FROM rls_res WHERE k = 'cross_insert'), 'blocked', 'B ga bemor qo''shish BLOKLANADI');
-SELECT is((SELECT v FROM rls_res WHERE k = 'cross_update'), '0', 'B bemorini o''zgartirish ta''sirsiz');
-SELECT is((SELECT v FROM rls_res WHERE k = 'cross_delete'), '0', 'B bemorini o''chirish ta''sirsiz');
+SELECT ok((SELECT v FROM rls_res WHERE k = 'other_patient') IN ('0', 'denied'),
+  'A klinika B bemorini KO''RMAYDI');
+SELECT ok((SELECT v FROM rls_res WHERE k = 'other_clinic') IN ('0', 'denied'),
+  'A klinika B ni KO''RMAYDI');
+SELECT is((SELECT v FROM rls_res WHERE k = 'cross_insert'), 'denied',
+  'B ga bemor qo''shish BLOKLANADI');
+SELECT ok((SELECT v FROM rls_res WHERE k = 'cross_update') IN ('0', 'denied'),
+  'B bemorini o''zgartirish ta''sirsiz');
+SELECT ok((SELECT v FROM rls_res WHERE k = 'cross_delete') IN ('0', 'denied'),
+  'B bemorini o''chirish ta''sirsiz');
 SELECT is(
   (SELECT full_name FROM patients WHERE id = 'b0000000-0000-0000-0000-00000000000b'),
   'Bemor B',
@@ -65,16 +97,17 @@ SELECT is(
 -- --- Anonim (login'siz) -------------------------------------------------------
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 SET LOCAL ROLE anon;
-CREATE TEMP TABLE rls_anon (n int);
+CREATE TEMP TABLE rls_anon (v text);
 DO $$
+DECLARE n bigint;
 BEGIN
-  INSERT INTO rls_anon SELECT count(*)::int FROM patients;
+  SELECT count(*) INTO n FROM patients;
+  INSERT INTO rls_anon VALUES (n::text);
 EXCEPTION WHEN insufficient_privilege THEN
-  -- jadvalga umuman huquq yo'q — bu ham "ko'rmaydi"
-  INSERT INTO rls_anon VALUES (0);
+  INSERT INTO rls_anon VALUES ('denied');
 END $$;
 RESET ROLE;
-SELECT is((SELECT n FROM rls_anon), 0, 'anon bemorlarni KO''RMAYDI');
+SELECT ok((SELECT v FROM rls_anon) IN ('0', 'denied'), 'anon bemorlarni KO''RMAYDI');
 
 SELECT * FROM finish();
 ROLLBACK;
