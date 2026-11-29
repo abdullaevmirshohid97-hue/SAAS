@@ -50,18 +50,23 @@ export const RECEIPT_MODE_LABELS: Record<ReceiptMode, string> = {
   none: 'Chek chiqarmaslik',
 };
 
+/**
+ * Sotuvdan keyingi chek. Standart — termal chek AVTOMATIK (2026-11-29: har
+ * sotuvda "qaysi chek?" oynasi so'ralmaydi). "Har safar so'rash" faqat
+ * foydalanuvchi o'zi tanlasa.
+ */
 export function readReceiptMode(): ReceiptMode {
   try {
     const v = localStorage.getItem(RECEIPT_MODE_KEY);
-    return v === 'thermal' || v === 'a4' || v === 'none' ? v : 'ask';
+    return v === 'ask' || v === 'a4' || v === 'none' ? v : 'thermal';
   } catch {
-    return 'ask';
+    return 'thermal';
   }
 }
 
 export function saveReceiptMode(m: ReceiptMode) {
   try {
-    if (m === 'ask') localStorage.removeItem(RECEIPT_MODE_KEY);
+    if (m === 'thermal') localStorage.removeItem(RECEIPT_MODE_KEY);
     else localStorage.setItem(RECEIPT_MODE_KEY, m);
   } catch {
     /* ignore */

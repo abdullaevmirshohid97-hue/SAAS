@@ -531,7 +531,9 @@ export class ReceptionService {
         provider_reference: input.provider_reference ?? null,
         notes: input.notes ?? null,
       })
-      .select('id')
+      // '*' — public_token ham qaytadi (chek QR'i uchun alohida so'rov shart emas).
+      // Ustun nomini aniq yozmaymiz: migratsiya yo'q bazada ham checkout yiqilmasin.
+      .select('*')
       .single();
     if (trxErr || !trx)
       throw new BadRequestException(trxErr?.message ?? 'failed to create transaction');
@@ -756,38 +758,32 @@ export class ReceptionService {
       }
     }
 
-    // Chek uchun doctor va cashier ma'lumotlari (toggle bilan ko'rsatish/yashirish)
-    let doctorInfo: { full_name: string; specialty: string | null } | null = null;
-    if (payrollDoctorId) {
-      // 1) Profiles.id orqali ism + specialty topish (auth doktor)
-      const { data: doc } = await admin
-        .from('profiles')
-        .select('full_name')
-        .eq('id', payrollDoctorId)
-        .maybeSingle();
-      const docName = (doc as { full_name: string | null } | null)?.full_name ?? null;
-
-      // 2) Mutaxassislik — staff_profiles'dan (anketa)
-      const { data: sp } = await admin
-        .from('staff_profiles')
-        .select('specialization')
-        .eq('clinic_id', clinicId)
-        .eq('profile_id', payrollDoctorId)
-        .maybeSingle();
-      const specialty = (sp as { specialization: string | null } | null)?.specialization ?? null;
-
-      if (docName) doctorInfo = { full_name: docName, specialty };
-    }
-
-    let cashierName: string | null = null;
-    if (userId) {
-      const { data: u } = await admin
-        .from('profiles')
-        .select('full_name')
-        .eq('id', userId)
-        .maybeSingle();
-      cashierName = (u as { full_name: string | null } | null)?.full_name ?? null;
-    }
+    // Chek uchun doctor va cashier ma'lumotlari (toggle bilan ko'rsatish/yashirish).
+    // 3 ta mustaqil so'rov PARALLEL — har biri bazaga ~0.25 s; ketma-ket bo'lganda
+    // qabulni yakunlash (va chek) shuncha kechikardi.
+    const [docRes, spRes, cashierRes] = await Promise.all([
+      payrollDoctorId
+        ? admin.from('profiles').select('full_name').eq('id', payrollDoctorId).maybeSingle()
+        : Promise.resolve({ data: null }),
+      payrollDoctorId
+        ? admin
+            .from('staff_profiles')
+            .select('specialization')
+            .eq('clinic_id', clinicId)
+            .eq('profile_id', payrollDoctorId)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      userId
+        ? admin.from('profiles').select('full_name').eq('id', userId).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
+    const docName = (docRes.data as { full_name: string | null } | null)?.full_name ?? null;
+    const specialty =
+      (spRes.data as { specialization: string | null } | null)?.specialization ?? null;
+    const doctorInfo: { full_name: string; specialty: string | null } | null = docName
+      ? { full_name: docName, specialty }
+      : null;
+    const cashierName = (cashierRes.data as { full_name: string | null } | null)?.full_name ?? null;
 
     return {
       patient_id: patient.id,
@@ -802,6 +798,7 @@ export class ReceptionService {
       doctor_name: doctorInfo?.full_name ?? null,
       doctor_specialty: doctorInfo?.specialty ?? null,
       cashier_name: cashierName,
+      public_token: (trx as { public_token?: string | null }).public_token ?? null,
     };
   }
 }

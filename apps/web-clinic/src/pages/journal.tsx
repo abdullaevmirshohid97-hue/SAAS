@@ -2093,6 +2093,7 @@ function DetailBody({ entry, onClose }: { entry: FeedEntry; onClose: () => void 
                   <LedgerPanel
                     patientId={activeStay.patient_id}
                     stayId={activeStay.id}
+                    patientName={entry.patient_name ?? null}
                     balance={stayDetail.balance}
                     entries={stayDetail.ledger as never}
                   />

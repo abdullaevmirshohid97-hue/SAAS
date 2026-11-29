@@ -14,6 +14,7 @@ import { ArrowRightLeft, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { api } from '@/lib/api';
+import { printPaymentReceipt } from '@/lib/print-receipt';
 import { useActiveShift } from '@/hooks/use-active-shift';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { PatientPhoneField, patientPhoneMessage } from '@/components/patient/patient-phone-field';
@@ -158,6 +159,14 @@ export function InpatientAdmitForm({
       }),
   });
 
+  // Boshlang'ich depozit cheki uchun klinika nomi (auth/me — umumiy kesh).
+  const { data: me } = useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: () => api.get<{ clinic?: { name?: string } }>('/api/v1/auth/me'),
+    staleTime: 5 * 60_000,
+  });
+  const clinicName = (me as { clinic?: { name?: string } } | undefined)?.clinic?.name ?? 'Klinika';
+
   const admitMut = useMutation({
     mutationFn: (pid: string) =>
       api.inpatient.admit({
@@ -190,6 +199,30 @@ export function InpatientAdmitForm({
           : {}),
       }),
     onSuccess: (stay) => {
+      // Boshlang'ich depozit olingan bo'lsa — to'lov cheki AVTOMATIK.
+      const dep = Number(deposit) || 0;
+      if (dep > 0) {
+        const name =
+          admitTab === 'new'
+            ? [lastName, firstName, patronymic].filter(Boolean).join(' ')
+            : patientQuery;
+        void printPaymentReceipt(
+          {
+            clinicName,
+            title: "STATSIONAR TO'LOV CHEKI",
+            ticketNo: null,
+            date: new Date().toLocaleString('uz-UZ'),
+            patientName: name,
+            items: [{ name: 'Statsionar — boshlang‘ich depozit', qty: 1, amount: dep }],
+            totalUzs: dep,
+            paidUzs: dep,
+            debtUzs: 0,
+            paymentMethod: 'Naqd',
+            transactionId: '',
+          },
+          { qr: false },
+        ).catch((e: unknown) => toast.error('Chek chiqmadi', { description: String(e) }));
+      }
       qc.invalidateQueries({ queryKey: ['inpatient-room-map'] });
       qc.invalidateQueries({ queryKey: ['inpatient-stays'] });
       if (referral.channel === 'referral') {

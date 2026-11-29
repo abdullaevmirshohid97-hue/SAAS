@@ -698,6 +698,13 @@ export class AdminExtrasService {
     return { data: data ?? [], total: count ?? 0 };
   }
 
+  /** Sayt lidlarini (footer/exit-intent) BUTUNLAY o'chirish. */
+  async deleteSiteLeads(ids: string[]) {
+    const { data, error } = await this.sb().from('leads').delete().in('id', ids).select('id');
+    if (error) throw new BadRequestException(error.message);
+    return { deleted: (data ?? []).length };
+  }
+
   async updateSiteLead(id: string, patch: { status?: string; notes?: string }) {
     const upd: Record<string, unknown> = {};
     if (patch.status !== undefined) upd.status = patch.status;

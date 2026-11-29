@@ -2,7 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from 'react-router-dom';
-import { Toaster, toast } from 'sonner';
+import { Toaster } from 'sonner';
 
 import { initI18n, SUPPORTED_LOCALES, type SupportedLocale } from '@clary/i18n';
 
@@ -25,6 +25,7 @@ import { isTauri } from './lib/platform';
 import { startUpdateWatch } from './components/app-update-banner';
 import { APP_BUILD } from './lib/desktop-update';
 import { setupDeepLinkAuth } from './lib/desktop-auth';
+import { warmUpDesktopPrinting } from './lib/desktop-print';
 
 // Demo flow: clary.uz/demo magic link drops the user at
 // app.clary.uz/dashboard?demo=1#access_token=...
@@ -150,6 +151,11 @@ async function bootstrap() {
   await initI18n(initialLang);
   // Obuna/blok 403 kodlarini global ushlaymiz — SubscriptionGate to'liq ekranli
   // tushunarli xabar ko'rsatadi ("ma'lumot yo'qoldi" vahimasi o'rniga).
+  // Tarif cheklovi (MODULE_DISABLED va h.k.) ma'lumot O'QISHDA jim o'tadi: yopiq
+  // modul menyudan yashirilgan, sahifasini ModuleGate tushuntiradi. Avval har
+  // vidjet so'rovi "… moduli tarifingizga kirmaydi" qalqib chiquvchi xabarini
+  // berardi — ishlayotgan xodimga keraksiz shovqin (2026-11-29). Amallar
+  // (mutation) o'z xatosini o'zi ko'rsatadi.
   const TARIFF_CODES = [
     'MODULE_DISABLED',
     'JOURNAL_ACTION_NOT_ALLOWED',
@@ -158,8 +164,7 @@ async function bootstrap() {
     'CUSTOM_ROLES_NOT_ALLOWED',
     'PATIENT_LIMIT',
   ];
-  const lastTariffToast = { msg: '', at: 0 };
-  const onApiError = (err: unknown, source: 'query' | 'mutation' = 'query') => {
+  const onApiError = (err: unknown) => {
     const msg = err instanceof Error ? err.message : '';
     if ((SUB_BLOCK_CODES as string[]).includes(msg)) {
       window.dispatchEvent(new CustomEvent(SUB_BLOCK_EVENT, { detail: msg }));
@@ -172,26 +177,26 @@ async function bootstrap() {
     if (DEVICE_BLOCK_CODES.includes(code)) {
       window.dispatchEvent(new CustomEvent(SUB_BLOCK_EVENT, { detail: code }));
     }
-    // Tarif cheklovi (faqat ma'lumot o'qishda — amallar o'z xabarini ko'rsatadi),
-    // bir xil xabar ketma-ket takrorlanmasin
-    if (source === 'query' && TARIFF_CODES.includes(code)) {
-      const now = Date.now();
-      if (lastTariffToast.msg !== msg || now - lastTariffToast.at > 8000) {
-        lastTariffToast.msg = msg;
-        lastTariffToast.at = now;
-        toast.warning(msg, {
-          description: "Tarifni kengaytirish uchun Sozlamalar > Obuna bo'limiga o'ting.",
-        });
-      }
-    }
     if (PHARMACY_WS_CODES.includes(code)) {
       window.dispatchEvent(new CustomEvent(PHARMACY_WS_EVENT, { detail: code }));
     }
   };
+  // Tarif/ruxsat (4xx) xatosini qayta so'rash befoyda — natija o'zgarmaydi,
+  // faqat serverga ortiqcha yuk. Tarmoq/5xx va 401 (token yangilanishi) bir
+  // marta qayta so'raladi.
+  const retryQuery = (failureCount: number, err: unknown) => {
+    const status = (err as { status?: number } | null)?.status ?? 0;
+    const code = (err as { code?: string } | null)?.code ?? '';
+    if (TARIFF_CODES.includes(code)) return false;
+    if (status >= 400 && status < 500 && status !== 401) return false;
+    return failureCount < 1;
+  };
   const qc = new QueryClient({
-    defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: 1 } },
-    queryCache: new QueryCache({ onError: (e) => onApiError(e, 'query') }),
-    mutationCache: new MutationCache({ onError: (e) => onApiError(e, 'mutation') }),
+    defaultOptions: {
+      queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: retryQuery },
+    },
+    queryCache: new QueryCache({ onError: (e) => onApiError(e) }),
+    mutationCache: new MutationCache({ onError: (e) => onApiError(e) }),
   });
 
   ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -216,6 +221,8 @@ async function bootstrap() {
     void setupDeepLinkAuth(() => {
       void router.navigate('/dashboard');
     });
+    // Chek birinchi marta ham tez chiqsin: printerlar ro'yxati + html2canvas.
+    warmUpDesktopPrinting();
   }
 }
 

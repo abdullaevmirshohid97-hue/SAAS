@@ -1004,6 +1004,7 @@ export function InpatientStayPage() {
           <LedgerPanel
             patientId={stay.patient_id}
             stayId={stay.id}
+            patientName={patient?.full_name ?? null}
             balance={balance}
             entries={ledger as never}
           />

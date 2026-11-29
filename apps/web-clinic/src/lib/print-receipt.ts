@@ -12,7 +12,7 @@
 
 import { api } from './api';
 import { isTauri } from './platform';
-import { barcodeSvg } from './labels';
+import { barcodeSvg, qrSvg } from './labels';
 import { agentHealthy, agentPrintThermal, agentPrintPdf } from './print-agent';
 import {
   agentPrintReceiptRaster,
@@ -42,26 +42,24 @@ const PATIENT_PORTAL_URL =
 export async function fetchReceiptPublicUrl(transactionId: string): Promise<string | null> {
   try {
     const { token } = await api.transactions.publicToken(transactionId);
-    return token ? `${PATIENT_PORTAL_URL}/t/${token}` : null;
+    return receiptPublicUrl(token);
   } catch {
     return null;
   }
 }
 
+/** Token allaqachon bor bo'lsa (masalan checkout javobida) — so'rovsiz havola. */
+export function receiptPublicUrl(token: string | null | undefined): string | null {
+  return token ? `${PATIENT_PORTAL_URL}/t/${token}` : null;
+}
+
 /**
  * QR'ni lokal inline SVG sifatida chizish — internet/rasm yuklashsiz, print
- * uchun ishonchli (html2canvas/A4 CORS muammosi ham yo'q). qrcode.react
- * komponentini statik markup'ga aylantiramiz (lazy chunk).
+ * uchun ishonchli (html2canvas/A4 CORS muammosi ham yo'q). Sinxron: qrcode.react
+ * va react-dom/server asosiy bundle'da (labels.ts) — kutish yo'q.
  */
-async function qrSvgHtml(text: string, sizePx: number): Promise<string> {
-  const [{ QRCodeSVG }, { renderToStaticMarkup }, React] = await Promise.all([
-    import('qrcode.react'),
-    import('react-dom/server'),
-    import('react'),
-  ]);
-  return renderToStaticMarkup(
-    React.createElement(QRCodeSVG, { value: text, size: sizePx, level: 'M', marginSize: 1 }),
-  );
+function qrSvgHtml(text: string, sizePx: number): string {
+  return qrSvg(text, sizePx, 1);
 }
 
 /**
@@ -74,7 +72,7 @@ export async function receiptQrBlockHtml(transactionId: string, sizePx = 96): Pr
   const bot = patientBotLineHtml();
   if (!url) return bot;
   try {
-    const svg = await qrSvgHtml(url, sizePx);
+    const svg = qrSvgHtml(url, sizePx);
     return (
       `<div style="margin-top:10px;text-align:center">${svg}` +
       `<div style="font-size:10px;color:#444;margin-top:2px">Chekni onlayn tekshirish: QR skaner qiling</div></div>` +
@@ -220,17 +218,20 @@ export async function printReceiptHybrid(
   fallbackHtml: string,
   kind: 'queue_ticket' | 'receipt' | 'other' = 'receipt',
   fallbackSettings?: Partial<ReceiptSettings>,
-  opts?: { transactionId?: string },
+  opts?: { transactionId?: string; publicToken?: string | null },
 ): Promise<{ method: 'tauri' | 'lan' | 'browser'; jobId?: string }> {
   // Chek QR — bemor telefonida onlayn tekshiradigan havola. Fail-soft: havola
   // olinmasa chek QR'siz chiqaveradi (chop etish hech qachon bloklanmaydi).
-  if (opts?.transactionId && !content.qr) {
-    const url = await fetchReceiptPublicUrl(opts.transactionId);
+  // Token oldindan berilsa (checkout javobi) — serverga qo'shimcha so'rov YO'Q.
+  if ((opts?.publicToken || opts?.transactionId) && !content.qr) {
+    const url = opts.publicToken
+      ? receiptPublicUrl(opts.publicToken)
+      : await fetchReceiptPublicUrl(opts.transactionId!);
     if (url) {
       content = { ...content, qr: url };
       const mm = fallbackSettings?.qr_size_mm ?? getReceiptSettings().qr_size_mm ?? 25;
       try {
-        const svg = await qrSvgHtml(url, Math.round(mm * 3.78));
+        const svg = qrSvgHtml(url, Math.round(mm * 3.78));
         fallbackHtml +=
           `<div class="line"></div><div class="center">${svg}</div>` +
           `<div class="center muted small">Chekni onlayn tekshirish: QR skaner qiling</div>`;
@@ -472,13 +473,12 @@ const esc = (s: unknown) =>
   String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c);
 
 /**
- * QR kod uchun SVG generator — Google Chart API ishlatadi
- * (eng oddiy, offline ishlamaydi, lekin print uchun yetadi).
- * Alternative: qrcode kutubxonasi (paket yuklash kerak).
+ * Klinika QR'i (sozlamadagi matn/havola) — LOKAL inline SVG. Avval tashqi
+ * api.qrserver.com rasmi edi: har chekda internetdan yuklanardi va chek 1–3 s
+ * kechikardi (internet sekin/yo'q bo'lsa QR umuman chiqmasdi).
  */
 function qrImgTag(text: string, sizePx = 80): string {
-  const url = `https://api.qrserver.com/v1/create-qr-code/?size=${sizePx * 2}x${sizePx * 2}&data=${encodeURIComponent(text)}`;
-  return `<img src="${esc(url)}" width="${sizePx}" height="${sizePx}" style="display:block;margin:6px auto" alt="QR" />`;
+  return `<div style="display:flex;justify-content:center;margin:6px auto">${qrSvgHtml(text, sizePx)}</div>`;
 }
 
 /**
@@ -581,8 +581,9 @@ export function buildReceiptDoc(
     html: `<!doctype html><html><head><meta charset="utf-8"><title>Chek</title><style>${css}</style></head><body>${finalHtml}</body></html>`,
     paper: width,
     contentMm,
-    // QR rasmni yuklash uchun biroz uzunroq kutamiz
-    waitMs: settings.qr_enabled ? 800 : 250,
+    // QR endi lokal SVG — tashqi rasm yo'q, uzoq kutish shart emas (rasm bo'lsa
+    // waitImages baribir yuklanishini kutadi).
+    waitMs: 40,
   };
 }
 
@@ -748,6 +749,8 @@ export type PaymentReceiptData = {
   cashierName?: string | null;
   /** Qo'shimcha qatorlar (masalan "Qolgan qarz", "Depozit"). */
   extraRows?: Array<{ label: string; value: string }>;
+  /** Chek QR tokeni oldindan ma'lum bo'lsa (checkout javobi) — so'rovsiz QR. */
+  publicToken?: string | null;
 };
 
 const DEFAULT_TITLE = "TO'LOV CHEKI";
@@ -864,7 +867,9 @@ export function printPaymentReceipt(
     paymentReceiptHtml(d),
     'receipt',
     undefined,
-    opts.qr === false || !d.transactionId ? undefined : { transactionId: d.transactionId },
+    opts.qr === false || (!d.transactionId && !d.publicToken)
+      ? undefined
+      : { transactionId: d.transactionId, publicToken: d.publicToken ?? null },
   );
 }
 
