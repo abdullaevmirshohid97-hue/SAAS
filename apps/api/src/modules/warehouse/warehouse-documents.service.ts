@@ -248,7 +248,7 @@ export class WarehouseDocumentsService {
       }
       const lines = await pool.query(
         `SELECT li.*, to_char(li.expiry_date, 'YYYY-MM-DD') AS expiry_date,
-                p.name AS product_name, p.sku, p.barcode, p.base_unit, p.mxik_code, p.package_code, p.vat_rate,
+                p.name AS product_name, p.sku, p.barcode, p.base_unit, p.mxik_code, p.package_code, p.vat_rate, p.sale_price,
                 lt.lot_no AS lot_lot_no, to_char(lt.expiry_date, 'YYYY-MM-DD') AS lot_expiry,
                 COALESCE((SELECT sum(r.quantity) FROM stock_document_lines r JOIN stock_documents rd ON rd.id = r.document_id
                            WHERE r.source_line_id = li.id AND rd.doc_type = 'return_in' AND rd.status = 'posted'), 0) AS returned_qty,

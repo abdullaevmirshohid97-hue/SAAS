@@ -5,6 +5,7 @@ import { WarehouseTenantDb } from './warehouse-db';
 import type { WarehouseRequest } from './warehouse-membership.guard';
 import { resolveAccess, type Permission, type RoleRow } from './warehouse-rbac';
 import { WarehouseSettingsService } from './warehouse-settings';
+import { WarehouseService } from './warehouse.service';
 
 // =============================================================================
 // So'rov egasi (Actor): kompaniya + xodim + samarali ruxsatlar + ombor huquqi +
@@ -52,6 +53,7 @@ export class WarehouseAccessService {
   constructor(
     private readonly db: WarehouseTenantDb,
     private readonly settings: WarehouseSettingsService,
+    private readonly warehouse: WarehouseService,
   ) {}
 
   invalidate(tenantId: string) {
@@ -126,6 +128,20 @@ export class WarehouseAccessService {
       ];
     }
     const u = rows[0]!;
+    if (!u.full_name) {
+      // Ism chekda/jurnalda ko'rinsin: CLARY profilidan bir marta olinadi.
+      const p = await this.warehouse.profileById(userId).catch(() => null);
+      if (p?.full_name || p?.email) {
+        u.full_name = p.full_name ?? p.email;
+        await this.db
+          .query(
+            tenantId,
+            'UPDATE warehouse_users SET full_name = COALESCE(full_name, $2), email = COALESCE(email, $3) WHERE user_id = $1',
+            [userId, u.full_name, p.email],
+          )
+          .catch(() => undefined);
+      }
+    }
     if (!u.is_active && controlRole !== 'warehouse_owner') {
       throw new ForbiddenException({ error: 'USER_DISABLED', message: 'Akkauntingiz o‘chirilgan' });
     }

@@ -12,6 +12,7 @@ node_modules/
 dist/
 dist-sklad/
 dist-sklad.new/
+dist-dev/
 build/
 out/
 .next/

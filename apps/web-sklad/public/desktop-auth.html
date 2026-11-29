@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>CLARY Sklad — kirish</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        display: flex;
+        min-height: 100vh;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+        background: #f6f7f9;
+        color: #111;
+      }
+      .c {
+        background: #fff;
+        padding: 28px 32px;
+        border-radius: 14px;
+        box-shadow: 0 6px 30px rgba(0, 0, 0, 0.08);
+        max-width: 420px;
+        text-align: center;
+      }
+      a {
+        color: #2563eb;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="c">
+      <h2>CLARY Sklad</h2>
+      <p id="m">Desktop ilovaga qaytilmoqda…</p>
+      <p><a id="l" href="#">Ilova ochilmasa — shu yerni bosing</a></p>
+      <p style="color: #666; font-size: 13px">
+        Kirish tugagach bu brauzer oynasini yopishingiz mumkin.
+      </p>
+    </div>
+    <script>
+      // Google kirishidan keyin tokenlar (#access_token=...) desktop ilovaga
+      // clary-sklad:// havolasi orqali uzatiladi. Bu sahifa hech narsani saqlamaydi.
+      (function () {
+        var h = location.hash || '';
+        var l = document.getElementById('l');
+        if (h.indexOf('access_token=') === -1 && h.indexOf('error') === -1) {
+          document.getElementById('m').textContent =
+            'Kirish ma’lumoti topilmadi — ilovada qaytadan urinib ko‘ring.';
+          l.style.display = 'none';
+          return;
+        }
+        var target = 'clary-sklad://auth-callback' + h;
+        l.href = target;
+        location.replace(target);
+        history.replaceState(null, '', location.pathname);
+      })();
+    </script>
+  </body>
+</html>

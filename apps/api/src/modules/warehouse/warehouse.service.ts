@@ -533,6 +533,17 @@ export class WarehouseService implements OnModuleDestroy {
     return rows[0] ?? null;
   }
 
+  async profileById(
+    userId: string,
+  ): Promise<{ email: string | null; full_name: string | null } | null> {
+    const { data } = await this.admin()
+      .from('profiles')
+      .select('email,full_name')
+      .eq('id', userId)
+      .maybeSingle();
+    return (data as { email: string | null; full_name: string | null } | null) ?? null;
+  }
+
   /** Yangi CLARY akkaunti (email + parol) — kassir/omborchi uchun Google shart emas. */
   async createIdentity(email: string, password: string, fullName: string | null): Promise<string> {
     const { data, error } = await this.admin().auth.admin.createUser({

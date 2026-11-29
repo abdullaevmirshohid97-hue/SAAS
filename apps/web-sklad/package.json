@@ -13,17 +13,25 @@
   },
   "dependencies": {
     "@clary/ui-web": "workspace:*",
+    "@clary/utils": "workspace:^",
     "@supabase/supabase-js": "^2.45.0",
     "@tanstack/react-query": "^5.51.1",
+    "@zxing/browser": "^0.1.5",
+    "@zxing/library": "^0.21.3",
+    "html2canvas": "^1.4.1",
+    "jsbarcode": "^3.12.3",
     "lucide-react": "^0.416.0",
+    "qrcode.react": "^4.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.26.0",
-    "sonner": "^1.5.0"
+    "sonner": "^1.5.0",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@clary/tailwind-config": "workspace:*",
     "@clary/tsconfig": "workspace:*",
+    "@types/jsbarcode": "^3.11.4",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react-swc": "^3.7.0",

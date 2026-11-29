@@ -1,9 +1,11 @@
 import { createClient } from '@supabase/supabase-js';
 
+import { deviceKey } from './device';
+
 // =============================================================================
 // CLARY Sklad — identifikatsiya CLARY bilan umumiy (Supabase Auth), ma'lumot esa
 // kompaniyaning ALOHIDA bazasida. API shu domenning /api yo'lida (Caddy) —
-// kompaniya Host'dan aniqlanadi, a'zolik serverda tekshiriladi.
+// kompaniya Host'dan (yoki asosiy domenda X-Sklad-Tenant) aniqlanadi.
 // =============================================================================
 
 export const supabase = createClient(
@@ -17,23 +19,19 @@ export class ApiError extends Error {
     message: string,
     public readonly status: number,
     public readonly code?: string,
+    public readonly details?: unknown,
   ) {
     super(message);
   }
 }
 
-// -----------------------------------------------------------------------------
-// Kompaniya tanlash. <slug>.sklad.clary.uz — kompaniya subdomendan. Asosiy domen
-// (sklad.clary.uz) da esa foydalanuvchi o'z kompaniyasini tanlaydi va u har
-// so'rovda X-Sklad-Tenant sarlavhasida yuboriladi (a'zolik serverda tekshiriladi).
-// -----------------------------------------------------------------------------
 const BASE_DOMAIN =
   (import.meta.env.VITE_SKLAD_BASE_DOMAIN as string | undefined) ?? 'sklad.clary.uz';
 const TENANT_KEY = 'clary.sklad.tenant';
 
 export function isBaseDomain(): boolean {
   const h = window.location.hostname.toLowerCase();
-  return h === BASE_DOMAIN || h === 'localhost' || h === '127.0.0.1';
+  return h === BASE_DOMAIN || h === 'localhost' || h === '127.0.0.1' || h === 'tauri.localhost';
 }
 
 export function selectedTenant(): string | null {
@@ -54,6 +52,19 @@ export function selectTenant(slug: string | null): void {
   }
 }
 
+type Query = Record<string, string | number | boolean | null | undefined>;
+
+export function qs(q?: Query): string {
+  if (!q) return '';
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) {
+    if (v === undefined || v === null || v === '') continue;
+    p.set(k, String(v));
+  }
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
 async function request<T>(
   method: string,
   path: string,
@@ -63,114 +74,138 @@ async function request<T>(
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   const tenant = selectedTenant();
-  const res = await fetch(`${prefix}${path}`, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(tenant ? { 'X-Sklad-Tenant': tenant } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${prefix}${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(tenant ? { 'X-Sklad-Tenant': tenant } : {}),
+        'X-Sklad-Device': deviceKey(),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('Server bilan aloqa yo‘q — internetni tekshiring', 0, 'NETWORK');
+  }
   if (!res.ok) {
     const j = (await res.json().catch(() => null)) as {
-      error?: { message?: string; code?: string } | string;
+      error?: { message?: string; code?: string; details?: unknown } | string;
       message?: string;
     } | null;
     const err = typeof j?.error === 'object' ? j.error : undefined;
-    throw new ApiError(err?.message ?? j?.message ?? res.statusText, res.status, err?.code);
+    throw new ApiError(
+      err?.message ?? j?.message ?? res.statusText,
+      res.status,
+      err?.code,
+      err?.details,
+    );
   }
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
-export type Product = {
+export const http = {
+  get: <T>(path: string, q?: Query) => request<T>('GET', `${path}${qs(q)}`),
+  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
+  patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
+  put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
+  del: <T>(path: string) => request<T>('DELETE', path),
+};
+
+// --- Turlar (API javoblari) -------------------------------------------------------
+export type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+export type Paged<T = Row> = { items: T[]; total: number };
+
+export type Company = { id: string; name: string; slug: string; status: string; role: string };
+
+export type DeviceSettings = {
+  receipt: {
+    target: 'browser' | 'desktop' | 'agent' | 'none';
+    printer_name: string;
+    width_mm: 58 | 80;
+    dots?: number;
+    auto_print: boolean;
+    copies: number;
+    cut: boolean;
+    open_drawer: boolean;
+    font_scale: number;
+  };
+  label: {
+    target: 'browser' | 'desktop' | 'agent' | 'none';
+    printer_name: string;
+    protocol: 'tspl' | 'escpos';
+    width_mm: number;
+    height_mm: number;
+    gap_mm: number;
+    dpi: 203 | 300;
+    show_price: boolean;
+    barcode: 'code128' | 'ean13' | 'qr';
+  };
+  a4: { target: 'browser' | 'desktop' | 'agent' | 'none'; printer_name: string };
+  scanner: { enabled: boolean; camera: boolean; max_gap_ms: number; min_length: number };
+  default_cash_account_id: string | null;
+};
+
+export type Ctx = {
+  tenant: { id: string; name: string; slug: string };
+  user: { id: string; full_name: string | null };
+  role: string;
+  role_code: string;
+  role_name: string;
+  permissions: string[];
+  is_owner: boolean;
+  max_discount_pct: number;
+  warehouse_ids: string[] | null;
+  settings: Row & {
+    company_name: string;
+    usd_rate: number;
+    vat_rate: number;
+    vat_included: boolean;
+    require_shift: boolean;
+    receipt_header: string;
+    receipt_footer: string;
+    receipt_show_qr: boolean;
+    issue_reasons: string[];
+    expense_categories: string[];
+    default_warehouse_id: string | null;
+    inn: string;
+    address: string;
+    phone: string;
+  };
+  closed_through: string | null;
+  device: {
+    id: string;
+    name: string;
+    kind: string;
+    status: string;
+    warehouse_id: string | null;
+    settings: DeviceSettings;
+  } | null;
+  today: string;
+  schema_version: string;
+};
+
+export type Product = Row & {
   id: string;
   sku: string;
   barcode: string | null;
   name: string;
   base_unit: string;
-  purchase_price: string;
   sale_price: string;
-  is_active: boolean;
+  wholesale_price: string | null;
+  purchase_price?: string;
+  last_cost?: string;
+  avg_cost?: string;
   stock: string;
-};
-export type Warehouse = {
-  id: string;
-  code: string;
-  name: string;
-  address: string | null;
+  available: string;
+  track_lots: boolean;
   is_active: boolean;
+  units: Array<{ id: string; name: string; factor: string; barcode: string | null }> | null;
 };
-export type Balance = {
-  warehouse_id: string;
-  warehouse_name: string;
-  product_id: string;
-  sku: string;
-  product_name: string;
-  base_unit: string;
-  quantity: string;
-  last_movement_at: string;
-};
-export type Movement = {
-  id: string;
-  occurred_at: string;
-  movement_type: string;
-  quantity: string;
-  unit_cost: string;
-  note: string | null;
-  warehouse_name: string;
-  sku: string;
-  product_name: string;
-};
-export type MovementKind = 'receipt' | 'issue' | 'transfer' | 'adjustment_in' | 'adjustment_out';
-
-export type Company = { id: string; name: string; slug: string; status: string; role: string };
 
 export const api = {
-  /** Kirgan foydalanuvchining kompaniyalari (asosiy domendagi tanlash ekrani). */
   companies: () => request<Company[]>('GET', '/companies', undefined, '/api/v1/sklad'),
-  context: () =>
-    request<{ tenant: { id: string; name: string; slug: string }; role: string }>(
-      'GET',
-      '/context',
-    ),
-  products: (q?: string) =>
-    request<Product[]>('GET', `/products${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  createProduct: (b: {
-    sku: string;
-    name: string;
-    barcode?: string | null;
-    base_unit?: string;
-    purchase_price?: number;
-    sale_price?: number;
-  }) => request<Product>('POST', '/products', b),
-  warehouses: () => request<Warehouse[]>('GET', '/warehouses'),
-  createWarehouse: (b: { code: string; name: string; address?: string }) =>
-    request<Warehouse>('POST', '/warehouses', b),
-  stock: (warehouseId?: string) =>
-    request<Balance[]>('GET', `/stock${warehouseId ? `?warehouse_id=${warehouseId}` : ''}`),
-  movements: () => request<Movement[]>('GET', '/movements'),
-  createMovement: (b: {
-    kind: MovementKind;
-    warehouse_id: string;
-    to_warehouse_id?: string;
-    note?: string;
-    lines: Array<{ product_id: string; quantity: number; unit_cost?: number }>;
-  }) => request<{ ok: true; rows: number }>('POST', '/movements', b),
-  createSale: (b: {
-    warehouse_id: string;
-    lines: Array<{ product_id: string; quantity: number; unit_price: number }>;
-  }) => request<{ id: string; order_number: string; total: number }>('POST', '/sales', b),
+  context: () => http.get<Ctx>('/context'),
 };
-
-export const fmt = (n: number | string) => Number(n ?? 0).toLocaleString('uz-UZ');
-
-const ROLES = [
-  'warehouse_viewer',
-  'warehouse_operator',
-  'warehouse_manager',
-  'warehouse_admin',
-  'warehouse_owner',
-];
-export const can = (role: string | undefined, min: string) =>
-  ROLES.indexOf(role ?? '') >= ROLES.indexOf(min);
