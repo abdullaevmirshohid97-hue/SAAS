@@ -81,6 +81,18 @@ export function redactInfraError(error: unknown): string {
     .slice(0, 500);
 }
 
+/**
+ * So'rov asosiy Sklad domeniga keldimi (sklad.clary.uz yoki lokal ishlab chiqish).
+ * Faqat shu holatda kompaniya X-Sklad-Tenant sarlavhasidan olinadi.
+ */
+export function isWarehouseBaseHost(
+  host: string,
+  baseDomain: string = process.env.WAREHOUSE_BASE_DOMAIN ?? 'sklad.clary.uz',
+): boolean {
+  const h = (host ?? '').toLowerCase().split(':')[0] ?? '';
+  return h === baseDomain.toLowerCase() || h === 'localhost' || h === '127.0.0.1';
+}
+
 /** RegExp uchun matnni xavfsiz qiladi (nuqta va boshqa maxsus belgilar). */
 export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

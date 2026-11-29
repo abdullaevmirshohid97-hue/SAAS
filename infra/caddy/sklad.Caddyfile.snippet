@@ -1,62 +1,57 @@
 # =============================================================================
-# CLARY Sklad — Caddy snippet (serverdagi /etc/caddy/Caddyfile ga QO'LDA qo'shiladi)
+# CLARY Sklad — Caddy bloki (MA'LUMOT UCHUN — qo'lda nusxa qilmang)
 # =============================================================================
+# Serverga qo'shish: bash scripts/sklad-caddy.sh
+#   (zaxira + caddy validate + systemctl restart caddy + xato bo'lsa qaytarish).
 # ⚠️ Repo'dagi infra/caddy/Caddyfile'ni server ustiga NUSXA QILMANG — serverdagi
-#    fayl 5 ta saytga xizmat qiladi. Faqat shu ikki blokni qo'shing:
-#      1) global options ({ ... } fayl boshida) ichiga on_demand_tls
-#      2) quyidagi sayt bloklari
-#    Tekshirish: caddy validate --config /tmp/Caddyfile.new
-#    Qo'llash: systemctl restart caddy (admin API o'chiq — reload ishlamaydi).
+#    fayl 5 ta saytga xizmat qiladi.
 #
-# Nima uchun on_demand_tls: ahost.uz DNS'i uchun Caddy DNS moduli yo'q, ya'ni
-# *.sklad.clary.uz wildcard sertifikatini olib bo'lmaydi. Har kompaniya subdomeni
-# birinchi so'rovda HTTP-01 bilan alohida sertifikat oladi. `ask` — faqat
-# Sklad API ro'yxatidagi domenlar (aks holda begona subdomenlar Let's Encrypt
-# limitini yeb qo'yadi).
+# sklad.clary.uz — ombor ilovasi (apps/web-sklad → /var/www/sklad) va /api →
+# Sklad API (127.0.0.1:4100, pm2 clary-sklad-api). Kompaniya ilovada tanlanadi va
+# X-Sklad-Tenant sarlavhasida yuboriladi — har kompaniyaga alohida DNS/sertifikat
+# SHART EMAS (ahost.uz *.sklad wildcard'ni qabul qilmaydi).
 # =============================================================================
 
-# --- (1) global options ichiga ---
-# {
+sklad.clary.uz {
+	encode zstd gzip
+	handle /api/* {
+		reverse_proxy 127.0.0.1:4100
+	}
+	handle {
+		root * /var/www/sklad
+		try_files {path} /index.html
+		file_server
+	}
+	@html path / /index.html
+	header @html Cache-Control "no-cache"
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+}
+
+# --- KEYINCHALIK (ixtiyoriy): har kompaniya o'z subdomenida -----------------
+# DNS'da <slug>.sklad A 72.61.88.214 qo'shilgach. Global options ({ ... } fayl
+# boshida) ichiga:
 #   on_demand_tls {
 #     ask http://127.0.0.1:4100/api/v1/tls-allowed
 #   }
+# va quyidagi blok (sertifikat har subdomen uchun birinchi so'rovda olinadi;
+# `ask` faqat ro'yxatdagi kompaniya domenlariga ruxsat beradi):
+#
+# *.sklad.clary.uz {
+# 	tls {
+# 		on_demand
+# 	}
+# 	handle /api/* {
+# 		reverse_proxy 127.0.0.1:4100
+# 	}
+# 	handle {
+# 		root * /var/www/sklad
+# 		try_files {path} /index.html
+# 		file_server
+# 	}
 # }
-
-# --- (2) sayt bloklari ---
-sklad.clary.uz {
-  reverse_proxy 127.0.0.1:4100 {
-    header_up X-Real-IP {remote_host}
-    health_uri /api/v1/health
-    health_interval 30s
-  }
-  header {
-    Strict-Transport-Security "max-age=31536000; includeSubDomains"
-    X-Content-Type-Options "nosniff"
-    X-Robots-Tag "noindex, nofollow"
-  }
-}
-
-*.sklad.clary.uz {
-  tls {
-    on_demand
-  }
-  # /api — Sklad API (Host o'zgarmay uzatiladi: kompaniya shundan aniqlanadi).
-  handle /api/* {
-    reverse_proxy 127.0.0.1:4100 {
-      header_up X-Real-IP {remote_host}
-    }
-  }
-  # Qolgani — ombor ilovasi (apps/web-sklad build), SPA.
-  handle {
-    root * /var/www/sklad
-    try_files {path} /index.html
-    file_server
-  }
-  @html path / /index.html
-  header @html Cache-Control "no-cache"
-  header {
-    Strict-Transport-Security "max-age=31536000; includeSubDomains"
-    X-Content-Type-Options "nosniff"
-    X-Robots-Tag "noindex, nofollow"
-  }
-}

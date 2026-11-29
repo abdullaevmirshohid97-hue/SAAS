@@ -19,6 +19,8 @@ import {
   redactInfraError,
   warehouseDatabaseNames,
   warehouseHostname,
+  WAREHOUSE_SLUG_PATTERN,
+  isWarehouseBaseHost,
 } from './warehouse-utils';
 
 // =============================================================================
@@ -427,11 +429,92 @@ export class WarehouseService implements OnModuleDestroy {
     return !error && !!data;
   }
 
-  async tenantContextFromRequest(host: string, userId: string | null) {
+  async tenantContextFromRequest(host: string, userId: string | null, slug?: string | null) {
     if (!userId) throw new ForbiddenException();
-    const tenant = await this.resolveTenantByHost(host);
+    const tenant =
+      slug && isWarehouseBaseHost(host)
+        ? await this.resolveTenantBySlug(slug)
+        : await this.resolveTenantByHost(host);
     const membership = await this.assertMembership(tenant.id, userId);
     return { tenant, membership };
+  }
+
+  async resolveTenantBySlug(slug: string) {
+    if (!WAREHOUSE_SLUG_PATTERN.test(slug))
+      throw new NotFoundException('Warehouse tenant not found');
+    const { data, error } = await this.admin()
+      .from('warehouse_tenants')
+      .select('id,name,slug,status')
+      .eq('slug', slug)
+      .maybeSingle();
+    if (error || !data) throw new NotFoundException('Warehouse tenant not found');
+    if (data.status !== 'ACTIVE') throw new ForbiddenException('Warehouse tenant is not active');
+    return data as { id: string; name: string; slug: string; status: string };
+  }
+
+  /** Foydalanuvchi a'zo bo'lgan kompaniyalar (sklad.clary.uz → kompaniya tanlash). */
+  async listMyCompanies(userId: string) {
+    const { data, error } = await this.admin()
+      .from('warehouse_tenant_memberships')
+      .select('role,status,warehouse_tenants!inner(id,name,slug,status)')
+      .eq('user_id', userId)
+      .eq('status', 'ACTIVE');
+    if (error) throw new ServiceUnavailableException('Warehouse tenant registry unavailable');
+    return (
+      (data ?? []) as unknown as Array<{
+        role: string;
+        warehouse_tenants: { id: string; name: string; slug: string; status: string };
+      }>
+    )
+      .filter((m) => m.warehouse_tenants.status !== 'DELETING')
+      .map((m) => ({ ...m.warehouse_tenants, role: m.role }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Deploy/monitoring: control-plane (Clinic Supabase) va Sklad Postgres ulanishi. */
+  async deepHealth() {
+    const { error } = await this.admin()
+      .from('warehouse_tenants')
+      .select('id', { count: 'exact', head: true });
+    let warehouseDb: 'up' | 'down' | 'unset' = 'unset';
+    const adminUrl = process.env.WAREHOUSE_DATABASE_ADMIN_URL;
+    if (adminUrl) {
+      const client = new Client({
+        connectionString: adminUrl,
+        ssl: sslConfig(),
+        connectionTimeoutMillis: 5_000,
+      });
+      try {
+        await client.connect();
+        await client.query('select 1');
+        warehouseDb = 'up';
+      } catch {
+        warehouseDb = 'down';
+      } finally {
+        await client.end().catch(() => undefined);
+      }
+    }
+    return { control_plane: error ? 'down' : 'up', warehouse_db: warehouseDb };
+  }
+
+  /** Egasi email bilan berilsa — CLARY akkaunti (profiles) dan ID topiladi. */
+  async resolveOwnerId(input: { owner_user_id?: string; owner_email?: string }) {
+    if (input.owner_user_id) return input.owner_user_id;
+    const email = (input.owner_email ?? '').trim().toLowerCase();
+    const { data } = await this.admin()
+      .from('profiles')
+      .select('id')
+      .ilike('email', email)
+      .limit(2);
+    const rows = (data ?? []) as Array<{ id: string }>;
+    if (rows.length === 0) {
+      throw new NotFoundException(
+        `${email} — CLARY akkaunti topilmadi. Avval shu email bilan app.clary.uz da ro'yxatdan o'tsin.`,
+      );
+    }
+    if (rows.length > 1)
+      throw new ConflictException(`${email} — bir nechta akkaunt, ID bilan bering`);
+    return rows[0]!.id;
   }
 
   async withTenantPool<T>(tenantId: string, work: (pool: Pool) => Promise<T>): Promise<T> {

@@ -64,7 +64,7 @@ command -v psql >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninterac
 export PGCONNECT_TIMEOUT=10
 WH_SSL="$(env_val WAREHOUSE_DATABASE_SSLMODE)"
 PRIV="$(PGSSLMODE="${WH_SSL:-require}" psql -w "$WH_URL" -tAX -c \
-  "SELECT rolcreatedb::int || rolcreaterole::int FROM pg_roles WHERE rolname = current_user" 2>&1)" \
+  "SELECT concat(rolcreatedb::int, rolcreaterole::int) FROM pg_roles WHERE rolname = current_user" 2>&1)" \
   || die "Sklad Postgres serveriga ulanib bo'lmadi: $(echo "$PRIV" | sed -E 's#postgres(ql)?://[^ ]+#[redacted]#g' | head -2)"
 [ "$PRIV" = "11" ] || die "Provisioner rolida CREATEDB va CREATEROLE yo'q (natija: '$PRIV')"
 ok "Sklad Postgres: ulanish bor, CREATEDB + CREATEROLE"
@@ -101,11 +101,34 @@ CHECK="$(psql -w "$DATABASE_URL" -tAX -c "
 [ "$CHECK" = "5/4" ] || die "Control-plane tekshiruvi o'tmadi: '$CHECK' (kutilgan 5/4)"
 ok "5 jadval, 4 funksiya bor"
 
+# Sklad API Supabase'ga (control-plane + login tekshiruvi) Clinic bilan BIR XIL
+# kalitlar bilan ulanadi. 2026-07 hodisasi: .env.local'da kalitlar PLACEHOLDER
+# bo'lib, clary-api pm2 keshidagi haqiqiy qiymatlar bilan ishlagan — yangi
+# jarayon placeholder'ni o'qib "Invalid API key" berardi. Shunday bo'lsa,
+# qiymat ishlab turgan clary-api jarayonidan olinadi (faylga YOZILMAYDI).
+looks_unset() { case "$1" in ""|*your-*|*YOUR_*|*placeholder*|*changeme*|*xxxx*) return 0 ;; esac; [ "${#1}" -lt 20 ]; }
+for key in SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY SUPABASE_JWT_SECRET; do
+  cur="$(env_val "$key")"
+  if looks_unset "$cur"; then
+    from_pm2="$(pm2 jlist 2>/dev/null | KEY="$key" node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const p=JSON.parse(s||'[]').find(x=>x.name==='clary-api');const e=(p&&p.pm2_env)||{};console.log(e[process.env.KEY]||(e.env&&e.env[process.env.KEY])||'')})")"
+    if [ -n "$from_pm2" ]; then
+      export "$key=$from_pm2"
+      warn "$key .env.local da yo'q/placeholder — ishlab turgan clary-api qiymati ishlatildi"
+    else
+      warn "$key .env.local da yo'q/placeholder va clary-api'da ham topilmadi"
+    fi
+  fi
+done
+
 CLINIC_RESTARTS_BEFORE="$(pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const p=JSON.parse(s||'[]').find(x=>x.name==='clary-api');console.log(p?p.pm2_env.restart_time:'-')})")"
 
 # Clinic API'ning dist/ papkasiga TEGILMAYDI: Sklad ALOHIDA papkaga (dist-sklad)
 # yig'iladi. `nest build` dist/ ni o'chirib qayta yozardi — ishlab turgan clary-api
 # keyingi restartgacha aralash fayllar bilan qolardi.
+log "Bog'liqliklar (pnpm install — yangi apps/web-sklad paketi uchun ham)"
+pnpm install --frozen-lockfile >/dev/null
+ok "pnpm install"
+
 log "Sklad build → apps/api/dist-sklad (Clinic dist/ ga tegilmaydi)"
 pnpm -r --filter "./packages/**" run build >/dev/null
 rm -rf apps/api/dist-sklad.new
@@ -132,6 +155,12 @@ done
 curl -fsS --max-time 3 "http://127.0.0.1:$PORT/api/v1/health" | grep -q clary-sklad-api \
   || die "Sklad API javob bermadi — pm2 logs $PM2_NAME --lines 50"
 ok "Sklad API: http://127.0.0.1:$PORT/api/v1/health"
+DEEP="$(curl -fsS --max-time 10 "http://127.0.0.1:$PORT/api/v1/health?deep=1" || true)"
+echo "$DEEP" | grep -q '"control_plane":"up"' \
+  || die "Sklad API Supabase'ga ulana olmadi ($DEEP) — SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY: pm2 logs $PM2_NAME --lines 50"
+echo "$DEEP" | grep -q '"warehouse_db":"up"' \
+  || die "Sklad API kompaniya Postgres'iga ulana olmadi ($DEEP) — bash scripts/sklad-local-pg.sh"
+ok "Chuqur tekshiruv: control-plane up, Sklad Postgres up"
 ST="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/v1/tls-allowed?domain=begona-$$.sklad.clary.uz")"
 [ "$ST" = "404" ] || die "tls-allowed begona domenga $ST qaytardi (kutilgan 404) — sertifikat limiti xavfi"
 ok "TLS 'ask': ro'yxatda yo'q domen → 404"
@@ -144,13 +173,21 @@ CLINIC_RESTARTS_AFTER="$(pm2 jlist 2>/dev/null | node -e "let s='';process.stdin
 ok "Clinic API'ga tegilmadi (clary-api restart: $CLINIC_RESTARTS_AFTER)"
 
 log "Ombor ilovasi (web-sklad) → /var/www/sklad"
-pnpm install --frozen-lockfile >/dev/null
-# Supabase manzili/anon kaliti web-admin bilan bir xil (umumiy CLARY identifikatsiyasi).
-if [ ! -f apps/web-sklad/.env.local ] && [ -f apps/web-admin/.env.local ]; then
-  grep -E '^VITE_SUPABASE_(URL|ANON_KEY)=' apps/web-admin/.env.local > apps/web-sklad/.env.local || true
+# Supabase manzili/anon kaliti web-admin/web-clinic bilan bir xil (umumiy CLARY
+# identifikatsiyasi) — o'sha ilovalarning build sozlamasidan olinadi.
+if ! grep -q '^VITE_SUPABASE_URL=' apps/web-sklad/.env.local 2>/dev/null; then
+  for f in apps/web-admin/.env.local apps/web-admin/.env.production apps/web-clinic/.env.production \
+           apps/web-clinic/.env.local .env.local; do
+    [ -f "$f" ] || continue
+    if grep -qE '^VITE_SUPABASE_URL=https://' "$f" && grep -qE '^VITE_SUPABASE_ANON_KEY=.{20,}' "$f"; then
+      grep -E '^VITE_SUPABASE_(URL|ANON_KEY)=' "$f" | sort -u > apps/web-sklad/.env.local
+      ok "web-sklad Supabase sozlamasi: $f dan"
+      break
+    fi
+  done
 fi
 grep -q '^VITE_SUPABASE_URL=' apps/web-sklad/.env.local 2>/dev/null \
-  || die "apps/web-sklad/.env.local da VITE_SUPABASE_URL yo'q (web-admin'dan nusxa olinmadi)"
+  || die "apps/web-sklad/.env.local da VITE_SUPABASE_URL yo'q — web-admin/web-clinic .env fayllaridan topilmadi"
 NODE_OPTIONS="--max-old-space-size=${CLARY_BUILD_HEAP_MB:-3072}" pnpm --filter @clary/web-sklad build >/dev/null
 [ -f apps/web-sklad/dist/index.html ] || die "web-sklad build bo'lmadi"
 WWW_SKLAD=/var/www/sklad
@@ -167,10 +204,7 @@ fi
 printf "\n${G}📦 CLARY Sklad API ishlayapti (%s)${N}\n" "$HEAD_SHA"
 cat <<EOF
 
-Caddy (QO'LDA, bir marta) — infra/caddy/sklad.Caddyfile.snippet:
-  cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-\$(date +%F-%H%M)
-  # global {...} ichiga on_demand_tls { ask http://127.0.0.1:$PORT/api/v1/tls-allowed }
-  # oxiriga sklad.clary.uz va *.sklad.clary.uz bloklari
-  caddy validate --config /etc/caddy/Caddyfile && systemctl restart caddy
-Tekshirish: curl -s https://sklad.clary.uz/api/v1/health
+Keyingi qadam (bir marta): bash scripts/sklad-caddy.sh
+  — sklad.clary.uz ni Caddy'ga xavfsiz qo'shadi (zaxira + validate + qaytarish), sertifikat avtomatik.
+Hammasi bitta buyruqda: bash scripts/sklad-go-live.sh
 EOF

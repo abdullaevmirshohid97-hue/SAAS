@@ -1,7 +1,11 @@
 import { Module } from '@nestjs/common';
 
 import { SupabaseService } from '../../common/services/supabase.service';
-import { WarehouseAdminController, WarehouseController } from './warehouse.controller';
+import {
+  WarehouseAdminController,
+  WarehouseController,
+  SkladAccountController,
+} from './warehouse.controller';
 import { WarehouseMembershipGuard } from './warehouse-membership.guard';
 import { WarehouseDataService } from './warehouse-data.service';
 import { WarehouseService } from './warehouse.service';
@@ -12,7 +16,7 @@ import { WarehouseProvisioningWorker } from './warehouse.worker';
  * import qiladi — CLARY Clinic AppModule'ga QO'SHILMAYDI.
  */
 @Module({
-  controllers: [WarehouseAdminController, WarehouseController],
+  controllers: [WarehouseAdminController, WarehouseController, SkladAccountController],
   providers: [
     SupabaseService,
     WarehouseService,

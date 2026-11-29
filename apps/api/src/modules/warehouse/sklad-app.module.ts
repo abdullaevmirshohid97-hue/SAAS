@@ -34,8 +34,11 @@ class SkladHealthController {
 
   @Public()
   @Get('health')
-  health() {
-    return { status: 'ok', service: 'clary-sklad-api' };
+  async health(@Query('deep') deep?: string) {
+    const base = { status: 'ok', service: 'clary-sklad-api' };
+    // ?deep=1 — deploy skripti tekshiradi: Supabase kalitlari va Sklad Postgres ishlaydimi.
+    if (deep !== '1') return base;
+    return { ...base, ...(await this.warehouse.deepHealth()) };
   }
 
   /** Caddy on_demand_tls 'ask': 200 — sertifikat berilsin, 404 — yo'q. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isWarehouseBaseHost,
   quotePostgresIdentifier,
   skladCorsOrigin,
   warehouseDatabaseNames,
@@ -14,6 +15,17 @@ function allowed(check: ReturnType<typeof skladCorsOrigin>, origin: string | und
   });
   return result;
 }
+
+describe('Sklad asosiy domeni', () => {
+  it('faqat asosiy domen (va lokal) — kompaniya subdomeni emas', () => {
+    expect(isWarehouseBaseHost('sklad.clary.uz', 'sklad.clary.uz')).toBe(true);
+    expect(isWarehouseBaseHost('SKLAD.clary.uz:443', 'sklad.clary.uz')).toBe(true);
+    expect(isWarehouseBaseHost('localhost', 'sklad.clary.uz')).toBe(true);
+    expect(isWarehouseBaseHost('acme.sklad.clary.uz', 'sklad.clary.uz')).toBe(false);
+    expect(isWarehouseBaseHost('sklad.clary.uz.evil.com', 'sklad.clary.uz')).toBe(false);
+    expect(isWarehouseBaseHost('', 'sklad.clary.uz')).toBe(false);
+  });
+});
 
 describe('Sklad CORS', () => {
   const prod = skladCorsOrigin('sklad.clary.uz', '', true);

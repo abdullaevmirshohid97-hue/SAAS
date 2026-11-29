@@ -68,7 +68,10 @@ export function WarehousesPage() {
         {
           name: name.trim(),
           slug: slug.trim().toLowerCase(),
-          owner_user_id: ownerUserId.trim(),
+          // Email yoki CLARY akkaunt ID si — server o'zi aniqlaydi.
+          ...(ownerUserId.includes('@')
+            ? { owner_email: ownerUserId.trim().toLowerCase() }
+            : { owner_user_id: ownerUserId.trim() }),
           plan_code: planCode,
         },
       ),
@@ -110,9 +113,7 @@ export function WarehousesPage() {
             onSubmit={(event) => {
               event.preventDefault();
               if (!name.trim() || !slug.trim() || !ownerUserId.trim()) {
-                toast.error(
-                  'Kompaniya nomi, subdomen va mavjud CLARY foydalanuvchi ID sini kiriting',
-                );
+                toast.error('Kompaniya nomi, qisqa nom (slug) va egasining emailini kiriting');
                 return;
               }
               create.mutate();
@@ -140,15 +141,15 @@ export function WarehousesPage() {
               </div>
             </label>
             <label className="space-y-1 text-sm md:col-span-2">
-              <span>Tenant egasining CLARY User ID (UUID)</span>
+              <span>Kompaniya egasining emaili (CLARY akkaunti)</span>
               <Input
                 value={ownerUserId}
                 onChange={(e) => setOwnerUserId(e.target.value)}
-                placeholder="Supabase Auth user UUID"
+                placeholder="owner@example.com (yoki CLARY user ID)"
               />
               <span className="text-muted-foreground text-xs">
-                Hozircha mavjud CLARY hisobidan foydalaniladi. Yangi hisob/invite oqimi alohida
-                bosqichda qo‘shiladi.
+                Egasi shu email bilan sklad.clary.uz ga kiradi va kompaniyasini tanlaydi. Akkaunt
+                bo‘lmasa — avval app.clary.uz da ro‘yxatdan o‘tsin.
               </span>
             </label>
             <label className="space-y-1 text-sm">
@@ -205,14 +206,17 @@ export function WarehousesPage() {
                   >
                     <div className="min-w-0">
                       <div className="font-medium">{tenant.name}</div>
+                      {/* Har kompaniyaga alohida DNS shart emas: sklad.clary.uz ga kirib,
+                          kompaniya tanlanadi. Subdomen (host) DNS qo'shilganda ishlaydi. */}
                       <a
                         className="text-primary text-sm hover:underline"
-                        href={`https://${host}`}
+                        href="https://sklad.clary.uz"
                         target="_blank"
                         rel="noreferrer"
                       >
-                        {host}
+                        sklad.clary.uz
                       </a>
+                      <span className="text-muted-foreground ml-2 text-xs">({host})</span>
                       <div className="text-muted-foreground mt-1 text-xs">
                         DB: {db?.status ?? 'PENDING'}
                         {db?.attempts ? ` · urinish ${db.attempts}/5` : ''} · Tarif:{' '}

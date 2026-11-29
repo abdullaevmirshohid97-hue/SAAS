@@ -22,14 +22,53 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+// -----------------------------------------------------------------------------
+// Kompaniya tanlash. <slug>.sklad.clary.uz — kompaniya subdomendan. Asosiy domen
+// (sklad.clary.uz) da esa foydalanuvchi o'z kompaniyasini tanlaydi va u har
+// so'rovda X-Sklad-Tenant sarlavhasida yuboriladi (a'zolik serverda tekshiriladi).
+// -----------------------------------------------------------------------------
+const BASE_DOMAIN =
+  (import.meta.env.VITE_SKLAD_BASE_DOMAIN as string | undefined) ?? 'sklad.clary.uz';
+const TENANT_KEY = 'clary.sklad.tenant';
+
+export function isBaseDomain(): boolean {
+  const h = window.location.hostname.toLowerCase();
+  return h === BASE_DOMAIN || h === 'localhost' || h === '127.0.0.1';
+}
+
+export function selectedTenant(): string | null {
+  if (!isBaseDomain()) return null;
+  try {
+    return localStorage.getItem(TENANT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function selectTenant(slug: string | null): void {
+  try {
+    if (slug) localStorage.setItem(TENANT_KEY, slug);
+    else localStorage.removeItem(TENANT_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  prefix = '/api/v1/warehouse',
+): Promise<T> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
-  const res = await fetch(`/api/v1/warehouse${path}`, {
+  const tenant = selectedTenant();
+  const res = await fetch(`${prefix}${path}`, {
     method,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(tenant ? { 'X-Sklad-Tenant': tenant } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -85,7 +124,11 @@ export type Movement = {
 };
 export type MovementKind = 'receipt' | 'issue' | 'transfer' | 'adjustment_in' | 'adjustment_out';
 
+export type Company = { id: string; name: string; slug: string; status: string; role: string };
+
 export const api = {
+  /** Kirgan foydalanuvchining kompaniyalari (asosiy domendagi tanlash ekrani). */
+  companies: () => request<Company[]>('GET', '/companies', undefined, '/api/v1/sklad'),
   context: () =>
     request<{ tenant: { id: string; name: string; slug: string }; role: string }>(
       'GET',
