@@ -15,7 +15,8 @@ const store = new Map<string, string>();
   length: 0,
 } as Storage;
 
-const { paymentReceiptContent, paymentReceiptHtml, receiptNo } = await import('./print-receipt');
+const { buildReceiptDoc, paymentReceiptContent, paymentReceiptHtml, receiptNo, receiptPublicUrl } =
+  await import('./print-receipt');
 const { layoutThermalContent } = await import('./receipt-layout');
 
 const data = {
@@ -87,5 +88,23 @@ describe('yagona to‘lov cheki modeli', () => {
   it('qarz 0 — qarz bloki yo‘q', () => {
     expect(paymentReceiptHtml({ ...data, debtUzs: 0 })).not.toContain('QARZ:');
     expect(paymentReceiptContent({ ...data, debtUzs: 0 }).debt_uzs).toBeUndefined();
+  });
+});
+
+describe('chek tezligi (2026-11-29)', () => {
+  it('klinika QR i lokal SVG — tashqi rasm yo‘q, uzoq kutish yo‘q', () => {
+    const doc = buildReceiptDoc('<div>x</div>', {
+      qr_enabled: true,
+      qr_text: 'https://t.me/clinic',
+    });
+    expect(doc.html).toContain('<svg');
+    expect(doc.html).not.toContain('api.qrserver.com');
+    expect(doc.html).not.toContain('<img');
+    expect(doc.waitMs).toBeLessThanOrEqual(50);
+  });
+
+  it('token berilsa havola so‘rovsiz yasaladi', () => {
+    expect(receiptPublicUrl('abc-123')).toMatch(/\/t\/abc-123$/);
+    expect(receiptPublicUrl(null)).toBeNull();
   });
 });

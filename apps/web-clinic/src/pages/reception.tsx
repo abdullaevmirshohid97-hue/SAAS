@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { usePersistedState } from '@/hooks/use-persisted-state';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,7 +13,6 @@ import {
   Search,
   Trash2,
   UserPlus,
-  Printer,
   CheckCircle2,
   Loader2,
   Stethoscope,
@@ -235,6 +234,16 @@ const PAYMENT_METHODS: Array<{
   // To'liq qarz \u2014 bemor hozir to'lamaydi, butun summa qarzga yoziladi
   { value: 'debt', label: 'Qarz', icon: AlertCircle, color: 'hsl(0 84% 60%)' },
 ];
+
+/** Chekdagi to'lov usuli — kod emas, o'qiladigan nom ("cash" → "Naqd"). */
+function pmLabel(method: string): string {
+  const extra: Record<string, string> = { humo: 'Humo', uzcard: 'Uzcard', mixed: 'Aralash' };
+  return (
+    PAYMENT_METHODS.find((p) => p.value === method)?.label.replace(' QR', '') ??
+    extra[method] ??
+    method
+  );
+}
 
 function currency(n: number): string {
   return new Intl.NumberFormat('uz-UZ').format(Math.max(0, Math.round(n))) + ' so\u2018m';
@@ -471,24 +480,8 @@ function ReceptionWorkspace({
   const [splitOn, setSplitOn] = useState(false);
   const [splitLegs, setSplitLegs] = useState<PaymentLeg[]>([]);
   const [notes, setNotes, clearNotes] = usePersistedState<string>(`${ns}.notes`, '');
-  const [receipt, setReceipt] = useState<{
-    ticket_no: string | null;
-    total_uzs: number;
-    transaction_id: string;
-    paid_uzs: number;
-    debt_uzs: number;
-    payment_method: string;
-    items: Array<{ name: string; qty: number; amount: number }>;
-    doctor_name?: string | null;
-    doctor_specialty?: string | null;
-    cashier_name?: string | null;
-  } | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [qrReference, setQrReference] = useState<string | null>(null);
-  // Qabulni yakunlash tasdiq oynasi (chek bilan / cheksiz / ortga)
-  const [confirmCheckoutOpen, setConfirmCheckoutOpen] = useState(false);
-  // Cheksiz yakunlanganda chek oynasi ko'rsatilmaydi — to'g'ridan reset
-  const skipReceiptRef = useRef(false);
   // Sprint 2D: bemorning ochiq appointmentini topib, "yangi" yoki "qo'shish"
   const [existingApptId, setExistingApptId] = useState<string | null>(null);
 
@@ -691,7 +684,10 @@ function ReceptionWorkspace({
   });
 
   const checkoutMut = useMutation({
-    mutationFn: async () => {
+    // QR to'lov tasdiqlangach darhol yakunlanadi — state hali yangilanmagan
+    // bo'ladi, shuning uchun provayder havolasi argument sifatida keladi.
+    mutationFn: async (vars?: { providerRef?: string | null }) => {
+      const providerRef = vars?.providerRef ?? qrReference;
       if (!selectedPatient) throw new Error('Bemor tanlanmagan');
       if (cart.length === 0) throw new Error('Xizmat tanlanmagan');
       const hasMeds = meds.length > 0;
@@ -725,7 +721,7 @@ function ReceptionWorkspace({
             : undefined,
         notes: notes || undefined,
         add_to_queue: Boolean(doctorId) && !existingApptId,
-        provider_reference: qrReference ?? undefined,
+        provider_reference: providerRef ?? undefined,
         existing_appointment_id: existingApptId ?? undefined,
       });
 
@@ -744,22 +740,26 @@ function ReceptionWorkspace({
       return checkoutRes;
     },
     onSuccess: (data) => {
-      toast.success('Qabul yakunlandi');
-      // Cheksiz yakunlash — chek oynasini ko'rsatmasdan formani tozalaymiz
-      if (skipReceiptRef.current) {
-        skipReceiptRef.current = false;
-        qc.invalidateQueries({ queryKey: ['patients'] });
-        qc.invalidateQueries({ queryKey: ['queues'] });
-        resetForm();
-        return;
-      }
-      setReceipt({
-        ticket_no: data.ticket_no,
-        total_uzs: total, // xizmat + dori (umumiy)
-        transaction_id: data.transaction_id,
-        paid_uzs: Number(paid) || 0,
-        debt_uzs: Math.max(0, total - (Number(paid) || 0)),
-        payment_method: paymentMethod,
+      // Qabul yakunlandi — chek SO'RAMASDAN darhol chiqadi (2026-11-29: "chek
+      // bilan / cheksiz" va "Chop etish" oynalari olib tashlandi). Forma shu
+      // zahoti tozalanadi — chop etish orqa fonda, keyingi bemor kutmaydi.
+      const paidNow = Number(paid) || 0;
+      const legsUsed = splitOn ? splitLegs.filter((l) => l.amount_uzs > 0) : [];
+      const methodText =
+        !meds.length && legsUsed.length > 1
+          ? `Aralash (${legsUsed.map((l) => pmLabel(l.method)).join(' + ')})`
+          : pmLabel(paymentMethod);
+      void printPaymentReceipt({
+        clinicName,
+        ticketNo: data.ticket_no,
+        date: new Date().toLocaleString('uz-UZ', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        patientName: selectedPatient?.full_name ?? '',
         items: [
           ...cart.map((c) => ({
             name: pickName(c.service.name_i18n),
@@ -772,12 +772,24 @@ function ReceptionWorkspace({
             amount: m.price_uzs * m.quantity,
           })),
         ],
-        doctor_name: data.doctor_name,
-        doctor_specialty: data.doctor_specialty,
-        cashier_name: data.cashier_name,
-      });
+        totalUzs: total, // xizmat + dori (umumiy)
+        paidUzs: paidNow,
+        debtUzs: Math.max(0, total - paidNow),
+        paymentMethod: methodText,
+        transactionId: data.transaction_id,
+        publicToken: data.public_token ?? null,
+        doctorName: data.doctor_name ?? null,
+        doctorSpecialty: data.doctor_specialty ?? null,
+        cashierName: data.cashier_name ?? null,
+      }).catch((e: unknown) =>
+        toast.error('Chek chiqmadi', { description: (e as Error)?.message ?? String(e) }),
+      );
+      toast.success(
+        data.ticket_no ? `Qabul yakunlandi — navbat № ${data.ticket_no}` : 'Qabul yakunlandi',
+      );
       qc.invalidateQueries({ queryKey: ['patients'] });
       qc.invalidateQueries({ queryKey: ['queues'] });
+      resetForm();
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -796,7 +808,6 @@ function ReceptionWorkspace({
     setSplitOn(false);
     setSplitLegs([]);
     setNotes('');
-    setReceipt(null);
     setExistingApptId(null);
     clearCart();
     clearPatient();
@@ -821,15 +832,8 @@ function ReceptionWorkspace({
       setQrOpen(true);
       return;
     }
-    // To'g'ridan yakunlamaymiz — avval tasdiq oynasini ochamiz
-    setConfirmCheckoutOpen(true);
-  };
-
-  // Tasdiq oynasidan chaqiriladi: chek bilan (false) yoki cheksiz (true)
-  const confirmCheckout = (skipReceipt: boolean) => {
-    skipReceiptRef.current = skipReceipt;
-    setConfirmCheckoutOpen(false);
-    checkoutMut.mutate();
+    // Tasdiq oynasisiz — darhol yakunlanadi, chek avtomatik chiqadi.
+    checkoutMut.mutate({});
   };
 
   const shiftOpen = Boolean(activeShift && (activeShift as { id?: string }).id);
@@ -1366,70 +1370,14 @@ function ReceptionWorkspace({
         />
       )}
 
-      {/* Qabulni yakunlash tasdiq oynasi — chek bilan / cheksiz / ortga.
-          Ortga yoki X bosilganda forma (bemor/shifokor/xizmatlar) saqlanadi. */}
-      <Dialog open={confirmCheckoutOpen} onOpenChange={(o) => !o && setConfirmCheckoutOpen(false)}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <CheckCircle2 className="text-success h-5 w-5" />
-              Qabulni yakunlash
-            </DialogTitle>
-            <DialogDescription>
-              {selectedPatient?.full_name ? (
-                <>
-                  <b>{selectedPatient.full_name}</b> —{' '}
-                </>
-              ) : null}
-              {cart.length} ta xizmat, jami <b>{currency(total)}</b>. Yakunlash usulini tanlang.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-2 py-1">
-            <Button
-              size="lg"
-              className="w-full justify-start gap-2"
-              disabled={checkoutMut.isPending}
-              onClick={() => confirmCheckout(false)}
-            >
-              <Printer className="h-4 w-4" />
-              Chek bilan yakunlash
-            </Button>
-            <Button
-              size="lg"
-              variant="outline"
-              className="w-full justify-start gap-2"
-              disabled={checkoutMut.isPending}
-              onClick={() => confirmCheckout(true)}
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              Cheksiz yakunlash
-            </Button>
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirmCheckoutOpen(false)}>
-              Ortga
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {receipt && (
-        <ReceiptDialog
-          receipt={receipt}
-          patientName={selectedPatient?.full_name ?? ''}
-          clinicName={clinicName}
-          onClose={resetForm}
-        />
-      )}
-
       <QrPaymentDialog
         open={qrOpen}
         onClose={() => setQrOpen(false)}
         onSuccess={(ref) => {
           setQrReference(ref);
           setQrOpen(false);
-          // QR tasdiqlangach ham yakunlash usulini (chek/cheksiz) so'raymiz
-          setTimeout(() => setConfirmCheckoutOpen(true), 200);
+          // QR tasdiqlandi — darhol yakunlanadi, chek avtomatik chiqadi.
+          checkoutMut.mutate({ providerRef: ref });
         }}
         provider={paymentMethod === 'payme' ? 'payme' : 'click'}
         amountUzs={Number(paid) || total}
@@ -1891,107 +1839,6 @@ function NewPatientDialog({
             {mut.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
             Saqlash
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ReceiptDialog({
-  receipt,
-  patientName,
-  clinicName,
-  onClose,
-}: {
-  receipt: {
-    ticket_no: string | null;
-    total_uzs: number;
-    transaction_id: string;
-    paid_uzs: number;
-    debt_uzs: number;
-    payment_method: string;
-    items: Array<{ name: string; qty: number; amount: number }>;
-    doctor_name?: string | null;
-    doctor_specialty?: string | null;
-    cashier_name?: string | null;
-  };
-  patientName: string;
-  clinicName: string;
-  onClose: () => void;
-}) {
-  // Qog'oz kengligi va boshqa sozlamalar Sozlamalar > Chek printer'dan keladi.
-  // Bu yerda dialog so'ramaydi — "Chop etish" bir bosishda darhol chiqaradi.
-  function handlePrint() {
-    const dateStr = new Date().toLocaleString('uz-UZ', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-    // Yagona chek modeli: rasm/PDF/brauzer va matnli printer bir xil ma'lumotdan,
-    // QR (bemor telefonida onlayn chek) avtomatik.
-    void printPaymentReceipt({
-      clinicName,
-      ticketNo: receipt.ticket_no,
-      date: dateStr,
-      patientName,
-      items: receipt.items,
-      totalUzs: receipt.total_uzs,
-      paidUzs: receipt.paid_uzs,
-      debtUzs: receipt.debt_uzs,
-      paymentMethod: receipt.payment_method,
-      transactionId: receipt.transaction_id,
-      doctorName: receipt.doctor_name ?? null,
-      doctorSpecialty: receipt.doctor_specialty ?? null,
-      cashierName: receipt.cashier_name ?? null,
-    });
-  }
-
-  return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <CheckCircle2 className="text-success h-5 w-5" /> Chek tayyor
-          </DialogTitle>
-          <DialogDescription>
-            Bemorga chek berish va navbat raqamini ko&lsquo;rsating.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="bg-card space-y-3 rounded-xl border p-4 text-sm">
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Bemor</span>
-            <span className="font-medium">{patientName}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Jami</span>
-            <span className="font-semibold">{currency(receipt.total_uzs)}</span>
-          </div>
-          {receipt.debt_uzs > 0 && (
-            <div className="flex justify-between text-rose-600">
-              <span>Qarz</span>
-              <span className="font-semibold">{currency(receipt.debt_uzs)}</span>
-            </div>
-          )}
-          {receipt.ticket_no && (
-            <div className="bg-primary/10 rounded-lg p-3 text-center">
-              <div className="text-muted-foreground text-xs uppercase tracking-wide">
-                Navbat raqami
-              </div>
-              <div className="text-primary mt-1 font-mono text-3xl font-bold">
-                {receipt.ticket_no}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={handlePrint} className="gap-1.5">
-            <Printer className="h-4 w-4" /> Chop etish
-          </Button>
-          <Button onClick={onClose}>Yangi qabul</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

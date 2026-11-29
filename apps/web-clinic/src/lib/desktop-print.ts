@@ -21,6 +21,7 @@ import {
   isThermalName,
   receiptPaperWidth,
   receiptPrinterProfile,
+  warmUpPrinterList,
 } from './desktop-printer';
 import {
   bytesToBase64,
@@ -58,6 +59,24 @@ async function invoke<T = unknown>(cmd: string, args: Record<string, unknown>): 
 
 // print_raw 0.2.1 qobig'ida qo'shildi. Eski qobiqda (0.2.0) "not found / not allowed".
 let rawSupported: boolean | null = null;
+
+/**
+ * Desktop ilova ochilganda (bo'sh paytda) chop etish uchun kerakli narsalarni
+ * oldindan tayyorlaydi: printerlar ro'yxati va html2canvas moduli (u alohida
+ * fayl — birinchi chekda serverdan yuklanib, chekni ~0.5–1 s kechiktirardi).
+ */
+export function warmUpDesktopPrinting(): void {
+  if (!isTauri()) return;
+  const run = () => {
+    warmUpPrinterList();
+    void import('html2canvas').catch(() => {
+      /* chek paytida qayta urinadi */
+    });
+  };
+  const idle = (window as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
+  if (idle) idle(run);
+  else window.setTimeout(run, 1500);
+}
 const isMissingCommand = (e: unknown) => /not found|not allowed|unknown command/i.test(String(e));
 
 /**

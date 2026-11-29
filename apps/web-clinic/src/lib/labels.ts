@@ -25,8 +25,8 @@ export interface LabelSize {
 // ─── Barcode / QR SVG (label HTML ichiga joylash uchun) ──────────────────────
 
 /** QR kod SVG. `value` — skanerlanadigan matn (ID, PINFL, rx). */
-export function qrSvg(value: string, size = 64): string {
-  return renderToStaticMarkup(createElement(QRCodeSVG, { value, size, level: 'M' }));
+export function qrSvg(value: string, size = 64, marginSize?: number): string {
+  return renderToStaticMarkup(createElement(QRCodeSVG, { value, size, level: 'M', marginSize }));
 }
 
 /** Code128 chiziqli barcode SVG (1D skaner uchun). Xatoda matn qaytaradi. */

@@ -665,6 +665,7 @@ function StayRow({ stay }: { stay: Stay }) {
           <LedgerPanel
             patientId={stay.patient_id}
             stayId={stay.id}
+            patientName={stay.patient?.full_name ?? null}
             balance={ledger?.balance ?? 0}
             entries={(ledger?.entries as LedgerEntry[] | undefined) ?? []}
           />
@@ -2231,14 +2232,24 @@ export function LedgerPanel({
   stayId,
   balance,
   entries,
+  patientName,
 }: {
   patientId: string;
   stayId: string;
   balance: number;
   entries: LedgerEntry[];
+  /** Chek uchun (berilmasa chekda "Bemor" bo'sh qoladi). */
+  patientName?: string | null;
 }) {
   const { payAllowed } = useEntitlements();
   const qc = useQueryClient();
+  // Depozit cheki uchun klinika nomi (auth/me — boshqa sahifalar bilan umumiy kesh).
+  const { data: me } = useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: () => api.get<{ clinic?: { name?: string } }>('/api/v1/auth/me'),
+    staleTime: 5 * 60_000,
+  });
+  const clinicName = (me as { clinic?: { name?: string } } | undefined)?.clinic?.name ?? 'Klinika';
   const { hasShift } = useActiveShift();
   const [amount, setAmount] = useState('');
   const [kind, setKind] = useState<'deposit' | 'charge' | 'refund' | 'adjustment'>('deposit');
@@ -2268,6 +2279,30 @@ export function LedgerPanel({
       }),
     onSuccess: () => {
       toast.success('Hisobga yozildi');
+      // Depozit (pul olindi) — to'lov cheki AVTOMATIK, so'ralmaydi.
+      if (kind === 'deposit') {
+        const amt = Math.abs(Number(amount) || 0);
+        const legs = splitOn ? validSplit : [];
+        void printPaymentReceipt(
+          {
+            clinicName,
+            title: "STATSIONAR TO'LOV CHEKI",
+            ticketNo: null,
+            date: new Date().toLocaleString('uz-UZ'),
+            patientName: patientName ?? '',
+            items: [{ name: description || "Statsionar to'lovi (depozit)", qty: 1, amount: amt }],
+            totalUzs: amt,
+            paidUzs: amt,
+            debtUzs: 0,
+            paymentMethod:
+              legs.length > 1
+                ? legs.map((l) => PAYMENT_METHOD_LABEL[l.method] ?? l.method).join(' + ')
+                : (PAYMENT_METHOD_LABEL[paymentMethod] ?? paymentMethod),
+            transactionId: '',
+          },
+          { qr: false },
+        ).catch((e: unknown) => toast.error('Chek chiqmadi', { description: String(e) }));
+      }
       setAmount('');
       setDescription('');
       qc.invalidateQueries({ queryKey: ['inp-ledger', patientId] });

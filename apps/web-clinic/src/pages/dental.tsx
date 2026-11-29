@@ -43,6 +43,7 @@ import {
   type SurfaceKey,
 } from '@/components/dental/dental-constants';
 import { PaymentSplitEditor, type PaymentLeg } from '@/components/cashier/payment-split-editor';
+import { printPaymentReceipt } from '@/lib/print-receipt';
 
 const fmt = (n: number) => Number(n ?? 0).toLocaleString('uz-UZ');
 
@@ -270,7 +271,14 @@ export function DentalPage() {
         </>
       )}
 
-      {payPlan && <PayDialog plan={payPlan} onClose={() => setPayPlan(null)} />}
+      {payPlan && (
+        <PayDialog
+          plan={payPlan}
+          clinicName={clinicName}
+          patientName={patient?.full_name ?? ''}
+          onClose={() => setPayPlan(null)}
+        />
+      )}
       {addItemTo && (
         <AddItemDialog
           planId={addItemTo.planId}
@@ -1006,7 +1014,27 @@ function AddItemDialog({
 }
 
 // ---- To'lov dialogi ----
-function PayDialog({ plan, onClose }: { plan: DentalPlan; onClose: () => void }) {
+const DENTAL_PM_LABEL: Record<string, string> = {
+  cash: 'Naqd',
+  card: 'Plastik',
+  humo: 'Humo',
+  uzcard: 'Uzcard',
+  transfer: "O'tkazma",
+  click: 'Click',
+  payme: 'Payme',
+};
+
+function PayDialog({
+  plan,
+  clinicName,
+  patientName,
+  onClose,
+}: {
+  plan: DentalPlan;
+  clinicName: string;
+  patientName: string;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const remaining = Math.max(0, Number(plan.total_uzs) - Number(plan.paid_uzs));
   const [legs, setLegs] = useState<PaymentLeg[]>([{ method: 'cash', amount_uzs: remaining }]);
@@ -1018,7 +1046,34 @@ function PayDialog({ plan, onClose }: { plan: DentalPlan; onClose: () => void })
           .filter((l) => l.amount_uzs > 0)
           .map((l) => ({ method: l.method, amount_uzs: l.amount_uzs })),
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      // To'lov cheki AVTOMATIK (so'ralmaydi) — yagona chek modeli + QR.
+      const used = legs.filter((l) => l.amount_uzs > 0);
+      const paidNow = used.reduce((s, l) => s + (Number(l.amount_uzs) || 0), 0);
+      void printPaymentReceipt({
+        clinicName,
+        title: "STOMATOLOGIYA TO'LOV CHEKI",
+        ticketNo: null,
+        date: new Date().toLocaleString('uz-UZ'),
+        patientName,
+        items: [{ name: plan.title, qty: 1, amount: paidNow }],
+        totalUzs: paidNow,
+        paidUzs: paidNow,
+        // Reja qoldig'i qarz emas (davolash hali davom etadi) — alohida qator.
+        debtUzs: 0,
+        extraRows:
+          remaining - paidNow > 0
+            ? [
+                {
+                  label: 'Reja qoldig‘i',
+                  value: `${Math.max(0, remaining - paidNow).toLocaleString('uz-UZ')} so'm`,
+                },
+              ]
+            : undefined,
+        paymentMethod: used.map((l) => DENTAL_PM_LABEL[l.method] ?? l.method).join(' + '),
+        transactionId: res?.transaction_id ?? '',
+        doctorName: plan.doctor?.full_name ?? null,
+      }).catch((e: unknown) => toast.error('Chek chiqmadi', { description: String(e) }));
       qc.invalidateQueries({ queryKey: ['dental', 'plans', plan.patient_id] });
       qc.invalidateQueries({ queryKey: ['cashier'] });
       toast.success('To‘lov qabul qilindi');

@@ -89,6 +89,14 @@ function cachedPrinters(): Promise<DesktopPrinterInfo[]> {
   return listCache.list;
 }
 
+/** Ilova ochilganda printerlar ro'yxatini oldindan olib qo'yadi (birinchi chek kutmasin). */
+export function warmUpPrinterList(): void {
+  if (!isTauri()) return;
+  void cachedPrinters().catch(() => {
+    /* ro'yxat keyin chekda qayta so'raladi */
+  });
+}
+
 /** Saqlangan nom hali ham kompyuterda bormi (ro'yxat olinmasa — ishonamiz). */
 async function stillExists(name: string): Promise<boolean> {
   try {
@@ -112,6 +120,15 @@ async function resolve(
   label: string,
 ): Promise<string | null> {
   const saved = read(key);
+  // Saqlangan printer — DARHOL (har chekda spooler ro'yxatini kutmaymiz; avval
+  // har 60 s da bir chek shu sababli sekinlashardi). Mavjudligi orqa fonda
+  // tekshiriladi: o'chirilgan bo'lsa unutiladi va keyingi chekda qayta tanlanadi.
+  if (saved && listCache) {
+    void stillExists(saved).then((ok) => {
+      if (!ok && read(key) === saved) save(key, '');
+    });
+    return saved;
+  }
   if (saved && (await stillExists(saved))) return saved;
   let list: DesktopPrinterInfo[];
   try {

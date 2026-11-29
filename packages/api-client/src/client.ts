@@ -2189,6 +2189,8 @@ export class ClaryApiClient {
         doctor_name: string | null;
         doctor_specialty: string | null;
         cashier_name: string | null;
+        /** Chek QR havolasi tokeni (patient.clary.uz/t/<token>) — alohida so'rovsiz. */
+        public_token?: string | null;
       }>('/api/v1/reception/checkout', body),
   };
 
