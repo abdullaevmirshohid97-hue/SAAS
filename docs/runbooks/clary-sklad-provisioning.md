@@ -56,3 +56,25 @@ Never add real credentials to Git or frontend environment variables.
 - Verify the existing Clinic signup, login, Super Admin tenant creation, patient workflow, and Clinic migration checks.
 - Restore one warehouse database from backup and verify Clinic remains unaffected.
 - Review the PR and CI results before merge. Production deployment requires a separate explicit approval.
+
+## C1–C3 (2026-11-29)
+
+1. **C1 — Postgres server** (yangi Ubuntu server, Clinic VPS emas):
+   `bash scripts/sklad-pg-setup.sh --allow-ip <Clinic API server IP>` — PostgreSQL 16,
+   SSL, scram, `clary_provisioner` (CREATEDB/CREATEROLE, superuser emas), UFW. Chiqqan
+   `WAREHOUSE_*` qatorlarini Clinic serverdagi `/opt/clary/.env.local` ga qo'shing.
+2. **C2 — izolyatsiya sinovi** (Clinic serverda): `bash scripts/sklad-isolation-check.sh` —
+   ikki sinov kompaniyasi, boshqa bazaga ulanish 42501, kirim/chiqim/sotuv/qoldiq,
+   o'zgarmas ledger; sinov bazalari oxirida o'chiriladi.
+3. **Deploy** (merge'dan keyin): `bash scripts/deploy-sklad.sh` — API (`clary-sklad-api`,
+   `dist-sklad/`), ombor ilovasi (`/var/www/sklad`), Super Admin sahifasi. Caddy —
+   `infra/caddy/sklad.Caddyfile.snippet` (qo'lda, `systemctl restart caddy`).
+4. **DNS**: ahost.uz `*.sklad` ni qabul qilmaydi — har kompaniyaga `<slug>.sklad` A yozuvi
+   (72.61.88.214) yoki `sklad` subzonasini NS bilan wildcard qo'llaydigan DNS'ga delegatsiya.
+
+**C3 MVP (ombor ilovasi `apps/web-sklad`):** qoldiq, mahsulotlar (SKU/shtrix-kod, skaner
+Enter bilan qo'shiladi), kirim / chiqim / ko'chirish / inventarizatsiya (bitta hujjat —
+bitta tranzaksiya, qoldiqdan ko'p chiqim rad), chakana sotuv, harakatlar tarixi,
+omborlar. Rollar: ko'ruvchi < operator (harakat, sotuv) < menejer (mahsulot,
+inventarizatsiya) < admin (ombor) < ega. Tovar harakati tarixi o'zgarmas (trigger).
+Kompaniya sxemasi 1.1.0 — eski bazalar birinchi so'rovda avtomatik yangilanadi.

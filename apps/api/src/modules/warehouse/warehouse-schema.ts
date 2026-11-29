@@ -1,4 +1,4 @@
-export const WAREHOUSE_SCHEMA_VERSION = '1.0.0';
+export const WAREHOUSE_SCHEMA_VERSION = '1.1.0';
 
 /**
  * Initial data-plane schema for a single CLARY Sklad tenant.
@@ -141,4 +141,29 @@ export const WAREHOUSE_INITIAL_SCHEMA: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_warehouse_audit_created_at
     ON warehouse_audit_events(created_at DESC)`,
+  // --- 1.1.0 (C3 MVP): harakat turlari, o'zgarmas ledger, qoldiq, chakana xaridor ---
+  `ALTER TABLE stock_ledger DROP CONSTRAINT IF EXISTS stock_ledger_movement_type_check`,
+  `ALTER TABLE stock_ledger ADD CONSTRAINT stock_ledger_movement_type_check CHECK (movement_type IN (
+    'opening', 'receipt', 'issue', 'transfer_in', 'transfer_out', 'adjustment', 'adjustment_in',
+    'adjustment_out', 'return_in', 'return_out', 'sale'))`,
+  // Tovar harakati tarixi O'ZGARMAS: xato — teskari harakat bilan tuzatiladi.
+  `CREATE OR REPLACE FUNCTION stock_ledger_immutable() RETURNS trigger LANGUAGE plpgsql AS $fn$
+    BEGIN
+      RAISE EXCEPTION 'stock_ledger o''zgarmas: tuzatish uchun teskari harakat yozing';
+    END;
+  $fn$`,
+  `DROP TRIGGER IF EXISTS stock_ledger_no_update ON stock_ledger`,
+  `CREATE TRIGGER stock_ledger_no_update BEFORE UPDATE OR DELETE ON stock_ledger
+    FOR EACH ROW EXECUTE FUNCTION stock_ledger_immutable()`,
+  // Qoldiq = kirimlar − chiqimlar (ombor × mahsulot).
+  `CREATE OR REPLACE VIEW stock_balances AS
+    SELECT warehouse_id, product_id,
+           SUM(CASE WHEN movement_type IN ('opening', 'receipt', 'transfer_in', 'return_in',
+                                           'adjustment', 'adjustment_in')
+                    THEN quantity ELSE -quantity END) AS quantity,
+           MAX(occurred_at) AS last_movement_at
+      FROM stock_ledger
+     GROUP BY warehouse_id, product_id`,
+  // Chakana sotuv uchun standart xaridor (sales_orders.customer_id NOT NULL).
+  `INSERT INTO customers (code, name) VALUES ('WALKIN', 'Chakana xaridor') ON CONFLICT (code) DO NOTHING`,
 ];

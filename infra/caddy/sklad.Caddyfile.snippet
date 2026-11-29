@@ -40,10 +40,20 @@ sklad.clary.uz {
   tls {
     on_demand
   }
-  # Host o'zgarmay uzatiladi — Sklad API kompaniyani shundan aniqlaydi.
-  reverse_proxy 127.0.0.1:4100 {
-    header_up X-Real-IP {remote_host}
+  # /api — Sklad API (Host o'zgarmay uzatiladi: kompaniya shundan aniqlanadi).
+  handle /api/* {
+    reverse_proxy 127.0.0.1:4100 {
+      header_up X-Real-IP {remote_host}
+    }
   }
+  # Qolgani — ombor ilovasi (apps/web-sklad build), SPA.
+  handle {
+    root * /var/www/sklad
+    try_files {path} /index.html
+    file_server
+  }
+  @html path / /index.html
+  header @html Cache-Control "no-cache"
   header {
     Strict-Transport-Security "max-age=31536000; includeSubDomains"
     X-Content-Type-Options "nosniff"

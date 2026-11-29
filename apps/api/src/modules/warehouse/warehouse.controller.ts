@@ -5,7 +5,9 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -15,6 +17,8 @@ import { z } from 'zod';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { WarehouseMembershipGuard, type WarehouseRequest } from './warehouse-membership.guard';
+import { WarehouseDataService } from './warehouse-data.service';
+import { hasWarehouseRole, MovementSchema, type WarehouseRole } from './warehouse-ops';
 import { WarehouseService } from './warehouse.service';
 import { WAREHOUSE_SLUG_PATTERN } from './warehouse-utils';
 
@@ -59,7 +63,7 @@ export class WarehouseAdminController {
 @Controller({ path: 'warehouse', version: '1' })
 @UseGuards(WarehouseMembershipGuard)
 export class WarehouseController {
-  constructor(private readonly warehouse: WarehouseService) {}
+  constructor(private readonly data: WarehouseDataService) {}
 
   @Get('context')
   context(@Req() req: WarehouseRequest) {
@@ -67,13 +71,87 @@ export class WarehouseController {
     return { tenant: resolved.tenant, role: resolved.membership.role };
   }
 
+  // --- C3 MVP: kompaniya ishi. Rol: ko'ruvchi < operator < menejer < admin < ega.
+  private need(req: WarehouseRequest, min: WarehouseRole) {
+    const role = req.warehouse!.membership.role;
+    if (!hasWarehouseRole(role, min)) {
+      throw new ForbiddenException({
+        error: 'WAREHOUSE_ROLE',
+        message: `Bu amal uchun huquq yetarli emas (kerak: ${min.replace('warehouse_', '')})`,
+      });
+    }
+    return req.warehouse!.tenant.id;
+  }
+
   @Get('products')
-  products(@Req() req: WarehouseRequest) {
-    return this.warehouse.withTenantPool(req.warehouse!.tenant.id, async (pool) => {
-      const result = await pool.query(
-        'SELECT id, sku, barcode, name, base_unit, purchase_price, sale_price, is_active FROM products ORDER BY name LIMIT 500',
-      );
-      return result.rows;
-    });
+  products(@Req() req: WarehouseRequest, @Query('q') q?: string) {
+    return this.data.listProducts(this.need(req, 'warehouse_viewer'), q);
+  }
+
+  @Post('products')
+  createProduct(
+    @Req() req: WarehouseRequest,
+    @CurrentUser() u: { userId: string | null },
+    @Body() body: unknown,
+  ) {
+    return this.data.createProduct(this.need(req, 'warehouse_manager'), u.userId!, body);
+  }
+
+  @Patch('products/:id')
+  updateProduct(
+    @Req() req: WarehouseRequest,
+    @CurrentUser() u: { userId: string | null },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.data.updateProduct(this.need(req, 'warehouse_manager'), u.userId!, id, body);
+  }
+
+  @Get('warehouses')
+  warehouses(@Req() req: WarehouseRequest) {
+    return this.data.listWarehouses(this.need(req, 'warehouse_viewer'));
+  }
+
+  @Post('warehouses')
+  createWarehouse(
+    @Req() req: WarehouseRequest,
+    @CurrentUser() u: { userId: string | null },
+    @Body() body: unknown,
+  ) {
+    return this.data.createWarehouse(this.need(req, 'warehouse_admin'), u.userId!, body);
+  }
+
+  @Get('stock')
+  stock(@Req() req: WarehouseRequest, @Query('warehouse_id') warehouseId?: string) {
+    const wid = warehouseId && /^[0-9a-f-]{36}$/i.test(warehouseId) ? warehouseId : undefined;
+    return this.data.balances(this.need(req, 'warehouse_viewer'), wid);
+  }
+
+  @Get('movements')
+  movements(@Req() req: WarehouseRequest, @Query('limit') limit?: string) {
+    return this.data.movements(this.need(req, 'warehouse_viewer'), Number(limit) || 200);
+  }
+
+  @Post('movements')
+  createMovement(
+    @Req() req: WarehouseRequest,
+    @CurrentUser() u: { userId: string | null },
+    @Body() body: unknown,
+  ) {
+    const m = MovementSchema.parse(body);
+    // Tuzatish (inventarizatsiya) — menejer; kirim/chiqim/ko'chirish — operator.
+    const min: WarehouseRole = m.kind.startsWith('adjustment')
+      ? 'warehouse_manager'
+      : 'warehouse_operator';
+    return this.data.createMovement(this.need(req, min), u.userId!, m);
+  }
+
+  @Post('sales')
+  createSale(
+    @Req() req: WarehouseRequest,
+    @CurrentUser() u: { userId: string | null },
+    @Body() body: unknown,
+  ) {
+    return this.data.createSale(this.need(req, 'warehouse_operator'), u.userId!, body);
   }
 }

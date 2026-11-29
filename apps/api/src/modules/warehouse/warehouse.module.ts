@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { SupabaseService } from '../../common/services/supabase.service';
 import { WarehouseAdminController, WarehouseController } from './warehouse.controller';
 import { WarehouseMembershipGuard } from './warehouse-membership.guard';
+import { WarehouseDataService } from './warehouse-data.service';
 import { WarehouseService } from './warehouse.service';
 import { WarehouseProvisioningWorker } from './warehouse.worker';
 
@@ -15,6 +16,7 @@ import { WarehouseProvisioningWorker } from './warehouse.worker';
   providers: [
     SupabaseService,
     WarehouseService,
+    WarehouseDataService,
     WarehouseMembershipGuard,
     WarehouseProvisioningWorker,
   ],

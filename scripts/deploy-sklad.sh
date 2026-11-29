@@ -143,6 +143,22 @@ CLINIC_RESTARTS_AFTER="$(pm2 jlist 2>/dev/null | node -e "let s='';process.stdin
   || warn "clary-api restart soni o'zgardi ($CLINIC_RESTARTS_BEFORE → $CLINIC_RESTARTS_AFTER) — pm2 logs clary-api"
 ok "Clinic API'ga tegilmadi (clary-api restart: $CLINIC_RESTARTS_AFTER)"
 
+log "Ombor ilovasi (web-sklad) → /var/www/sklad"
+pnpm install --frozen-lockfile >/dev/null
+# Supabase manzili/anon kaliti web-admin bilan bir xil (umumiy CLARY identifikatsiyasi).
+if [ ! -f apps/web-sklad/.env.local ] && [ -f apps/web-admin/.env.local ]; then
+  grep -E '^VITE_SUPABASE_(URL|ANON_KEY)=' apps/web-admin/.env.local > apps/web-sklad/.env.local || true
+fi
+grep -q '^VITE_SUPABASE_URL=' apps/web-sklad/.env.local 2>/dev/null \
+  || die "apps/web-sklad/.env.local da VITE_SUPABASE_URL yo'q (web-admin'dan nusxa olinmadi)"
+NODE_OPTIONS="--max-old-space-size=${CLARY_BUILD_HEAP_MB:-3072}" pnpm --filter @clary/web-sklad build >/dev/null
+[ -f apps/web-sklad/dist/index.html ] || die "web-sklad build bo'lmadi"
+WWW_SKLAD=/var/www/sklad
+mkdir -p "$WWW_SKLAD"
+rm -rf "${WWW_SKLAD:?}"/*
+cp -r apps/web-sklad/dist/* "$WWW_SKLAD"/
+ok "/var/www/sklad yangilandi"
+
 if $WITH_ADMIN; then
   log "web-admin (Super Admin → CLARY Sklad sahifasi)"
   bash "$REPO/scripts/deploy.sh" admin
