@@ -138,7 +138,45 @@ rm -rf apps/api/dist-sklad.new
 rm -rf apps/api/dist-sklad && mv apps/api/dist-sklad.new apps/api/dist-sklad
 ok "apps/api/dist-sklad/sklad-main.js tayyor"
 
-log "pm2: $PM2_NAME"
+# Port: shu VPS'da boshqa ilovalar ham bor — SKLAD_API_PORT (4100) band bo'lsa
+# (Sklad'ning o'zi emas), bo'sh port tanlanadi va .env.local ga yoziladi.
+# (2026-11-30: 4100 ni boshqa jarayon egallagan edi — health 404 qaytardi.)
+port_pids() { ss -ltnpH "sport = :$1" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u; }
+pm2_pids() { pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{for(const p of JSON.parse(s||'[]'))if(p.name==='$PM2_NAME'&&p.pid)console.log(p.pid)})"; }
+is_ours() {
+  # Port egasi Sklad pm2 jarayoni (yoki uning bolasi)mi
+  local pid ours
+  ours=" $(pm2_pids | tr '\n' ' ') "
+  for pid in $(port_pids "$1"); do
+    [[ "$ours" == *" $pid "* ]] && continue
+    [[ "$ours" == *" $(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ') "* ]] && continue
+    return 1
+  done
+  return 0
+}
+set_env() {
+  if grep -qE "^(export[[:space:]]+)?$1=" "$REPO/.env.local"; then
+    sed -i -E "s|^(export[[:space:]]+)?$1=.*|$1=$2|" "$REPO/.env.local"
+  else
+    printf '%s=%s\n' "$1" "$2" >> "$REPO/.env.local"
+  fi
+}
+PORT="$(env_val SKLAD_API_PORT)"; PORT="${PORT:-4100}"
+if [ -n "$(port_pids "$PORT")" ] && ! is_ours "$PORT"; then
+  BUSY_PID="$(port_pids "$PORT" | head -1)"
+  BUSY_WHO="$(ps -o args= -p "$BUSY_PID" 2>/dev/null | cut -c1-80)"
+  NEW=""
+  for p in $(seq 4101 4199); do
+    [ -z "$(port_pids "$p")" ] && ! ss -ltnH "sport = :$p" 2>/dev/null | grep -q . && { NEW="$p"; break; }
+  done
+  [ -n "$NEW" ] || die "4101–4199 oralig'ida bo'sh port yo'q"
+  warn "Port $PORT band: pid $BUSY_PID ($BUSY_WHO) — Sklad API $NEW portiga o'tkazildi"
+  PORT="$NEW"
+  set_env SKLAD_API_PORT "$PORT"
+fi
+export SKLAD_API_PORT="$PORT"
+
+log "pm2: $PM2_NAME (port $PORT)"
 if pm2 describe "$PM2_NAME" >/dev/null 2>&1; then
   pm2 restart "$PM2_NAME" --update-env >/dev/null
 else
@@ -147,13 +185,16 @@ fi
 pm2 save >/dev/null
 ok "$PM2_NAME ishga tushdi (pm2 save)"
 
-PORT="$(env_val SKLAD_API_PORT)"; PORT="${PORT:-4100}"
-for i in $(seq 1 20); do
-  curl -fsS --max-time 2 "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1 && break
+for i in $(seq 1 25); do
+  curl -fsS --max-time 2 "http://127.0.0.1:$PORT/api/v1/health" 2>/dev/null | grep -q clary-sklad-api && break
   sleep 1
 done
-curl -fsS --max-time 3 "http://127.0.0.1:$PORT/api/v1/health" | grep -q clary-sklad-api \
-  || die "Sklad API javob bermadi — pm2 logs $PM2_NAME --lines 50"
+if ! curl -fsS --max-time 3 "http://127.0.0.1:$PORT/api/v1/health" 2>/dev/null | grep -q clary-sklad-api; then
+  echo "--- port $PORT:"; ss -ltnp "sport = :$PORT" 2>/dev/null | tail -n +2 || true
+  echo "--- javob:"; curl -s --max-time 3 "http://127.0.0.1:$PORT/api/v1/health" | head -c 300; echo
+  echo "--- pm2 logs $PM2_NAME (oxirgi 40):"; pm2 logs "$PM2_NAME" --lines 40 --nostream 2>&1 | tail -45
+  die "Sklad API javob bermadi (yuqoridagi loglarni yuboring)"
+fi
 ok "Sklad API: http://127.0.0.1:$PORT/api/v1/health"
 DEEP="$(curl -fsS --max-time 10 "http://127.0.0.1:$PORT/api/v1/health?deep=1" || true)"
 echo "$DEEP" | grep -q '"control_plane":"up"' \

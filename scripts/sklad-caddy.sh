@@ -19,7 +19,10 @@ set -euo pipefail
 
 CADDYFILE="${CADDYFILE:-/etc/caddy/Caddyfile}"
 DOMAIN="${SKLAD_DOMAIN:-sklad.clary.uz}"
-PORT="${SKLAD_API_PORT:-4100}"
+ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/.env.local"
+# Port — deploy-sklad.sh tanlagan (4100 band bo'lsa boshqasi), .env.local dan.
+PORT="${SKLAD_API_PORT:-$(grep -E '^(export[[:space:]]+)?SKLAD_API_PORT=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' ")}"
+PORT="${PORT:-4100}"
 WWW="/var/www/sklad"
 BEGIN="# >>> CLARY Sklad (scripts/sklad-caddy.sh) >>>"
 END="# <<< CLARY Sklad <<<"

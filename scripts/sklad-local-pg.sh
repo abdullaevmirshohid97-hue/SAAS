@@ -149,7 +149,8 @@ set_env() {
 set_env WAREHOUSE_DATABASE_ADMIN_URL "$URL"
 set_env WAREHOUSE_DATABASE_SSLMODE disable
 set_env WAREHOUSE_BASE_DOMAIN sklad.clary.uz
-set_env SKLAD_API_PORT 4100
+# Port faqat birinchi marta (deploy-sklad.sh band bo'lsa boshqasini tanlaydi — ustidan yozilmasin)
+grep -qE "^(export[[:space:]]+)?SKLAD_API_PORT=" "$ENV_FILE" || set_env SKLAD_API_PORT 4100
 chmod 600 "$ENV_FILE"
 ok "Yozildi (zaxira: $(ls -t "$ENV_FILE".bak-sklad-* | head -1))"
 
