@@ -25,6 +25,7 @@ import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { SupabaseService } from '../../common/services/supabase.service';
 import { EntitlementsService } from '../../common/entitlements/entitlements.service';
 import { fetchAllRows } from '../../common/fetch-all';
+import { LeadIdsSchema } from './lead-ids.schema';
 import { syncPlanToSiteEntry } from '../../common/site/plan-site-sync';
 import {
   addDays,
@@ -855,6 +856,22 @@ class AdminService {
     }
 
     return { id: (msg as { id: string }).id, delivered: false, clinic_id: null };
+  }
+
+  /**
+   * Sales lidlarini BUTUNLAY o'chirish (spam/test/takroriy). Lidga yozilgan
+   * xabarlar (lead_messages) FK CASCADE bilan birga ketadi; demo klinikasi
+   * (instant demo) tegilmaydi. Amal admin_actions'ga avtomatik yoziladi.
+   */
+  async deleteLeads(ids: string[]) {
+    const { data, error } = await this.supabase
+      .admin()
+      .from('sales_leads')
+      .delete()
+      .in('id', ids)
+      .select('id');
+    if (error) throw new BadRequestException(error.message);
+    return { deleted: (data ?? []).length };
   }
 
   async updateLead(
@@ -1896,6 +1913,17 @@ class AdminController {
     @Body() body: { status?: string; notes?: string; assigned_to?: string | null },
   ) {
     return this.svc.updateLead(id, body ?? {});
+  }
+
+  // Lidlarni o'chirish — bittasi yoki tanlanganlar (ko'pi bilan 500).
+  @Post('leads/delete')
+  deleteLeads(@Body() body: unknown) {
+    return this.svc.deleteLeads(LeadIdsSchema.parse(body).ids);
+  }
+
+  @Delete('leads/:id')
+  deleteLead(@Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.deleteLeads([id]);
   }
 
   // --- Lidga xabar (mijoz demo klinikasida ko'radi) ---

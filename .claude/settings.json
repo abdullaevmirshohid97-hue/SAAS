@@ -26,7 +26,22 @@
       "Bash(rg -rln \"smena|shift|hisobot|opened_by|cashier_name\" apps/web-clinic/src --glob '*.tsx')",
       "Bash(rg -rln \"closeShift|shift.*report|opened_by|z-report|zReport\" apps/api/src --glob '*.ts')",
       "Bash(rg -rln \"smena.*hisobot|ShiftReport|shift-report|z-?report|ln-?report|closeReport|EncashDialog|print.*shift|smena.*chek\" apps/web-clinic/src --glob '*.tsx')",
-      "Bash(rg -rln \"opened_by|operator|cashier_name|navbatchi\" apps/api/src/modules/shifts --glob '*.ts')"
+      "Bash(rg -rln \"opened_by|operator|cashier_name|navbatchi\" apps/api/src/modules/shifts --glob '*.ts')",
+      "PowerShell(foreach \\($p in @\\('D:\\\\clary-gcache','d:\\\\SAAS\\\\apps\\\\mobile\\\\android\\\\.gradle'\\)\\) { if \\(Test-Path $p\\) { Remove-Item -Recurse -Force $p -ErrorAction SilentlyContinue } }; $env:JAVA_HOME = 'C:\\\\Program Files\\\\Android\\\\Android Studio\\\\jbr'; $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\\\\Sdk'; $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME; $env:PATH = \"$env:JAVA_HOME\\\\bin;$env:PATH\"; Write-Output \"Toza build boshlandi $\\(Get-Date -Format HH:mm:ss\\)\"; cmd /c '\"d:\\\\SAAS\\\\apps\\\\mobile\\\\android\\\\gradlew.bat\" -p \"d:\\\\SAAS\\\\apps\\\\mobile\\\\android\" --project-cache-dir \"D:\\\\clary-gcache\" --no-daemon clean assembleRelease > \"d:\\\\SAAS\\\\apps\\\\mobile\\\\build-apk.log\" 2>&1'; Write-Output \"EXIT=$LASTEXITCODE $\\(Get-Date -Format HH:mm:ss\\)\")",
+      "Bash(pnpm -F @clary/api typecheck)",
+      "Bash(pnpm -F web-clinic typecheck)",
+      "Bash(node -e \"let d='';process.stdin.on\\('data',c=>d+=c\\).on\\('end',\\(\\)=>{const k=JSON.parse\\(d\\);console.log\\('today_total:',k.today_total,'month_revenue:',k.month_revenue,'byMethod:',JSON.stringify\\(k.by_payment_method_today_total\\)\\)}\\)\")",
+      "Bash(curl -s -o /dev/null -w \"health HTTP %{http_code}\\\\n\" --max-time 5 http://localhost:4000/api/v1/health)",
+      "Bash(curl -s -o /dev/null -w \"share-summary HTTP %{http_code}\\\\n\" --max-time 5 \"http://localhost:4000/api/v1/payroll/share-summary?from=2026-06-01&to=2026-06-09\")",
+      "Read(//d/d/SAAS/apps/mobile/**)",
+      "Read(//d/d/SAAS/node_modules/**)",
+      "Bash(node -e \"console.log\\(require.resolve\\('babel-preset-expo', {paths:['d:/SAAS/apps/mobile']}\\)\\)\")",
+      "Bash(node -e \"const pr=require.resolve\\('@babel/preset-react',{paths:['d:/SAAS/node_modules/.pnpm/babel-preset-expo@11.0.15_@babel+core@7.29.0_@babel+preset-env@7.29.2_@babel+core@7.29.0_/node_modules/babel-preset-expo']}\\); console.log\\('preset-react:',pr\\); console.log\\('jsx from preset-react:', require.resolve\\('@babel/plugin-transform-react-jsx',{paths:[require\\('path'\\).dirname\\(pr\\)]}\\)\\)\")",
+      "Bash(node -e \"const p=require.resolve\\('babel-preset-expo',{paths:['d:/SAAS/apps/mobile']}\\); const dir=require\\('path'\\).dirname\\(p\\); try{console.log\\('from preset-expo dir:', require.resolve\\('@babel/plugin-transform-react-jsx',{paths:[dir]}\\)\\)}catch\\(e\\){console.log\\('FAIL from preset-expo:', e.message\\)}\")",
+      "Bash(pnpm -F @clary/api build)",
+      "Bash(pnpm --filter web-clinic typecheck)",
+      "Bash(pnpm --filter web-clinic lint)",
+      "Bash(echo \"=== EXIT: $? ===\")"
     ]
   }
 }

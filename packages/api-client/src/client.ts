@@ -6685,6 +6685,9 @@ export class ClaryApiClient {
       id: string,
       body: { status?: string; notes?: string; assigned_to?: string | null },
     ) => this.patch<unknown>(`/api/v1/admin/leads/${id}`, body),
+    /** Sales lidlarini butunlay o'chirish (bitta yoki tanlanganlar). */
+    deleteLeads: (ids: string[]) =>
+      this.post<{ deleted: number }>('/api/v1/admin/leads/delete', { ids }),
     // Telegram bot foydalanuvchilari — bemor / klinika / ega alohida.
     telegramUsers: (limit = 200) =>
       this.get<{
@@ -6845,6 +6848,9 @@ export class ClaryApiClient {
       ),
     updateSiteLead: (id: string, body: { status?: string; notes?: string }) =>
       this.patch<unknown>(`/api/v1/admin/leads-site/${id}`, body),
+    /** Sayt lidlarini butunlay o'chirish. */
+    deleteSiteLeads: (ids: string[]) =>
+      this.post<{ deleted: number }>('/api/v1/admin/leads-site/delete', { ids }),
     listNewsletter: () =>
       this.get<
         Array<{

@@ -15,7 +15,7 @@ import {
   Label,
   Textarea,
 } from '@clary/ui-web';
-import { Mail, MessageSquare, Phone, Search } from 'lucide-react';
+import { Mail, MessageSquare, Phone, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { api } from '@/lib/api';
@@ -96,6 +96,99 @@ function countNew(rows: Array<{ created_at: string }>, seen: number): number {
   // Birinchi ochilishда (seen yo'q) hammasini "yangi" deb bosmaymiz.
   if (!seen) return 0;
   return rows.filter((r) => new Date(r.created_at).getTime() > seen).length;
+}
+
+// ---------------------------------------------------------------------------
+// Lidlarni o'chirish — tasdiq oynasi va tanlash (bitta / tanlanganlar)
+// ---------------------------------------------------------------------------
+function ConfirmDeleteDialog({
+  count,
+  pending,
+  onConfirm,
+  onClose,
+}: {
+  count: number;
+  pending: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>
+            {count === 1 ? 'Lidni o‘chirish' : `${count} ta lidni o‘chirish`}
+          </DialogTitle>
+          <DialogDescription>
+            Butunlay o‘chiriladi (yozilgan xabarlari bilan birga) va qaytarib bo‘lmaydi.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={pending}>
+            Bekor qilish
+          </Button>
+          <Button variant="destructive" onClick={onConfirm} disabled={pending}>
+            <Trash2 className="mr-1.5 h-4 w-4" />
+            {pending ? 'O‘chirilmoqda…' : 'O‘chirish'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Jadvaldagi belgilangan qatorlar (ro'yxat yangilansa — yo'q bo'lganlari tushadi). */
+function usePicked(visibleIds: string[]) {
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const key = visibleIds.join(',');
+  useEffect(() => {
+    setPicked((prev) => {
+      const next = new Set([...prev].filter((id) => visibleIds.includes(id)));
+      return next.size === prev.size ? prev : next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const allPicked = visibleIds.length > 0 && visibleIds.every((id) => picked.has(id));
+  return {
+    picked,
+    allPicked,
+    toggle: (id: string) =>
+      setPicked((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    toggleAll: () => setPicked(allPicked ? new Set() : new Set(visibleIds)),
+    clear: () => setPicked(new Set()),
+  };
+}
+
+function BulkDeleteBar({
+  count,
+  onDelete,
+  onClear,
+}: {
+  count: number;
+  onDelete: () => void;
+  onClear: () => void;
+}) {
+  if (count === 0) return null;
+  return (
+    <div className="bg-destructive/5 border-destructive/30 flex items-center justify-between rounded-md border px-3 py-2 text-sm">
+      <span>
+        <b>{count}</b> ta lid tanlandi
+      </span>
+      <div className="flex gap-2">
+        <Button variant="ghost" size="sm" onClick={onClear}>
+          Bekor qilish
+        </Button>
+        <Button variant="destructive" size="sm" onClick={onDelete}>
+          <Trash2 className="mr-1.5 h-4 w-4" /> O‘chirish
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 export function LeadsPage() {
@@ -186,6 +279,7 @@ export function LeadsPage() {
 // Murojaatlar — sales_leads (kontakt + demo formalar)
 // ---------------------------------------------------------------------------
 function SalesLeadsTab({ onSeen }: { onSeen: () => void }) {
+  const qc = useQueryClient();
   const [status, setStatus] = useState<string>('all');
   const [source, setSource] = useState<string>('all');
   const [q, setQ] = useState('');
@@ -222,6 +316,20 @@ function SalesLeadsTab({ onSeen }: { onSeen: () => void }) {
     (l) => source === 'all' || l.source === source,
   );
   const total = data?.total ?? 0;
+
+  const sel = usePicked(items.map((l) => l.id));
+  const [toDelete, setToDelete] = useState<string[] | null>(null);
+  const deleteMut = useMutation({
+    mutationFn: (ids: string[]) => api.admin.deleteLeads(ids),
+    onSuccess: (r) => {
+      toast.success(`${r.deleted} ta lid o‘chirildi`);
+      setToDelete(null);
+      setSelected(null);
+      sel.clear();
+      qc.invalidateQueries({ queryKey: ['admin', 'leads'] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
 
   return (
     <div className="space-y-4">
@@ -265,11 +373,25 @@ function SalesLeadsTab({ onSeen }: { onSeen: () => void }) {
         </CardContent>
       </Card>
 
+      <BulkDeleteBar
+        count={sel.picked.size}
+        onDelete={() => setToDelete([...sel.picked])}
+        onClear={sel.clear}
+      />
+
       <Card>
         <CardContent className="p-0">
           <table className="w-full text-sm">
             <thead className="text-muted-foreground border-b text-left">
               <tr>
+                <th className="w-8 p-3">
+                  <input
+                    type="checkbox"
+                    aria-label="Hammasini tanlash"
+                    checked={sel.allPicked}
+                    onChange={sel.toggleAll}
+                  />
+                </th>
                 <th className="p-3">Ism</th>
                 <th className="p-3">Aloqa</th>
                 <th className="p-3">Klinika</th>
@@ -295,6 +417,14 @@ function SalesLeadsTab({ onSeen }: { onSeen: () => void }) {
                   }
                   onClick={() => setSelected(l)}
                 >
+                  <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      aria-label="Tanlash"
+                      checked={sel.picked.has(l.id)}
+                      onChange={() => sel.toggle(l.id)}
+                    />
+                  </td>
                   <td className="p-3 font-medium">
                     {l.full_name}
                     {isNewRow(l) && (
@@ -358,14 +488,14 @@ function SalesLeadsTab({ onSeen }: { onSeen: () => void }) {
               ))}
               {isLoading && (
                 <tr>
-                  <td colSpan={8} className="text-muted-foreground p-8 text-center text-sm">
+                  <td colSpan={9} className="text-muted-foreground p-8 text-center text-sm">
                     Yuklanmoqda…
                   </td>
                 </tr>
               )}
               {isError && (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-sm">
+                  <td colSpan={9} className="p-8 text-center text-sm">
                     <span className="text-destructive">
                       Yuklashda xatolik: {(error as Error)?.message ?? 'server xatosi'}
                     </span>
@@ -377,7 +507,7 @@ function SalesLeadsTab({ onSeen }: { onSeen: () => void }) {
               )}
               {!isLoading && !isError && items.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="text-muted-foreground p-8 text-center text-sm">
+                  <td colSpan={9} className="text-muted-foreground p-8 text-center text-sm">
                     Lead topilmadi
                   </td>
                 </tr>
@@ -387,12 +517,34 @@ function SalesLeadsTab({ onSeen }: { onSeen: () => void }) {
         </CardContent>
       </Card>
 
-      {selected && <LeadDetailDialog lead={selected} onClose={() => setSelected(null)} />}
+      {selected && (
+        <LeadDetailDialog
+          lead={selected}
+          onClose={() => setSelected(null)}
+          onDelete={() => setToDelete([selected.id])}
+        />
+      )}
+      {toDelete && (
+        <ConfirmDeleteDialog
+          count={toDelete.length}
+          pending={deleteMut.isPending}
+          onConfirm={() => deleteMut.mutate(toDelete)}
+          onClose={() => setToDelete(null)}
+        />
+      )}
     </div>
   );
 }
 
-function LeadDetailDialog({ lead, onClose }: { lead: Lead; onClose: () => void }) {
+function LeadDetailDialog({
+  lead,
+  onClose,
+  onDelete,
+}: {
+  lead: Lead;
+  onClose: () => void;
+  onDelete: () => void;
+}) {
   const qc = useQueryClient();
   const [status, setStatus] = useState(lead.status);
   const [notes, setNotes] = useState(lead.notes ?? '');
@@ -453,6 +605,13 @@ function LeadDetailDialog({ lead, onClose }: { lead: Lead; onClose: () => void }
           <LeadMessenger lead={lead} />
         </div>
         <DialogFooter>
+          <Button
+            variant="ghost"
+            className="text-destructive hover:text-destructive mr-auto"
+            onClick={onDelete}
+          >
+            <Trash2 className="mr-1.5 h-4 w-4" /> O‘chirish
+          </Button>
           <Button variant="ghost" onClick={onClose}>
             Yopish
           </Button>
@@ -660,6 +819,20 @@ function SiteLeadsTab({ onSeen }: { onSeen: () => void }) {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const sel = usePicked(items.map((l) => l.id));
+  const [toDelete, setToDelete] = useState<string[] | null>(null);
+  const deleteMut = useMutation({
+    mutationFn: (ids: string[]) => api.admin.deleteSiteLeads(ids),
+    onSuccess: (r) => {
+      toast.success(`${r.deleted} ta lid o‘chirildi`);
+      setToDelete(null);
+      setSelected(null);
+      sel.clear();
+      qc.invalidateQueries({ queryKey: ['admin', 'site-leads'] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   return (
     <div className="space-y-4">
       <Card>
@@ -679,11 +852,25 @@ function SiteLeadsTab({ onSeen }: { onSeen: () => void }) {
         </CardContent>
       </Card>
 
+      <BulkDeleteBar
+        count={sel.picked.size}
+        onDelete={() => setToDelete([...sel.picked])}
+        onClear={sel.clear}
+      />
+
       <Card>
         <CardContent className="p-0">
           <table className="w-full text-sm">
             <thead className="text-muted-foreground border-b text-left">
               <tr>
+                <th className="w-8 p-3">
+                  <input
+                    type="checkbox"
+                    aria-label="Hammasini tanlash"
+                    checked={sel.allPicked}
+                    onChange={sel.toggleAll}
+                  />
+                </th>
                 <th className="p-3">Aloqa</th>
                 <th className="p-3">Manba</th>
                 <th className="p-3">UTM</th>
@@ -701,6 +888,14 @@ function SiteLeadsTab({ onSeen }: { onSeen: () => void }) {
                   }
                   onClick={() => setSelected(l as SiteLead)}
                 >
+                  <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      aria-label="Tanlash"
+                      checked={sel.picked.has(l.id)}
+                      onChange={() => sel.toggle(l.id)}
+                    />
+                  </td>
                   <td className="p-3">
                     <div className="font-medium">
                       {l.name ?? l.email ?? l.phone ?? '—'}
@@ -738,14 +933,14 @@ function SiteLeadsTab({ onSeen }: { onSeen: () => void }) {
               ))}
               {isLoading && (
                 <tr>
-                  <td colSpan={5} className="text-muted-foreground p-8 text-center text-sm">
+                  <td colSpan={6} className="text-muted-foreground p-8 text-center text-sm">
                     Yuklanmoqda…
                   </td>
                 </tr>
               )}
               {isError && (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center text-sm">
+                  <td colSpan={6} className="p-8 text-center text-sm">
                     <span className="text-destructive">
                       Yuklashda xatolik: {(error as Error)?.message ?? 'server xatosi'}
                     </span>
@@ -757,7 +952,7 @@ function SiteLeadsTab({ onSeen }: { onSeen: () => void }) {
               )}
               {!isLoading && !isError && items.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="text-muted-foreground p-8 text-center text-sm">
+                  <td colSpan={6} className="text-muted-foreground p-8 text-center text-sm">
                     Sayt lidlari topilmadi
                   </td>
                 </tr>
@@ -773,6 +968,15 @@ function SiteLeadsTab({ onSeen }: { onSeen: () => void }) {
           saving={saveMut.isPending}
           onSave={(status, notes) => saveMut.mutate({ id: selected.id, status, notes })}
           onClose={() => setSelected(null)}
+          onDelete={() => setToDelete([selected.id])}
+        />
+      )}
+      {toDelete && (
+        <ConfirmDeleteDialog
+          count={toDelete.length}
+          pending={deleteMut.isPending}
+          onConfirm={() => deleteMut.mutate(toDelete)}
+          onClose={() => setToDelete(null)}
         />
       )}
     </div>
@@ -784,11 +988,13 @@ function SiteLeadDialog({
   saving,
   onSave,
   onClose,
+  onDelete,
 }: {
   lead: SiteLead;
   saving: boolean;
   onSave: (status: string, notes: string) => void;
   onClose: () => void;
+  onDelete: () => void;
 }) {
   const [status, setStatus] = useState(lead.status);
   const [notes, setNotes] = useState(lead.notes ?? '');
@@ -832,6 +1038,13 @@ function SiteLeadDialog({
           </div>
         </div>
         <DialogFooter>
+          <Button
+            variant="ghost"
+            className="text-destructive hover:text-destructive mr-auto"
+            onClick={onDelete}
+          >
+            <Trash2 className="mr-1.5 h-4 w-4" /> O‘chirish
+          </Button>
           <Button variant="ghost" onClick={onClose}>
             Yopish
           </Button>

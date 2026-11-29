@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Param,
@@ -17,6 +18,7 @@ import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { AdminExtrasService } from './admin-extras.service';
+import { LeadIdsSchema } from './lead-ids.schema';
 
 @ApiTags('admin-extras')
 @Controller('admin')
@@ -226,6 +228,16 @@ export class AdminExtrasController {
     @Query('limit') limit?: string,
   ) {
     return this.svc.listSiteLeads({ status, source, q, limit: limit ? Number(limit) : undefined });
+  }
+
+  @Post('leads-site/delete')
+  deleteSiteLeads(@Body() body: unknown) {
+    return this.svc.deleteSiteLeads(LeadIdsSchema.parse(body).ids);
+  }
+
+  @Delete('leads-site/:id')
+  deleteSiteLead(@Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.deleteSiteLeads([id]);
   }
 
   @Patch('leads-site/:id')
