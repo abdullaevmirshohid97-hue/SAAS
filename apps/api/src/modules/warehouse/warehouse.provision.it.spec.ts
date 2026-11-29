@@ -170,10 +170,26 @@ describe.skipIf(!PG_URL)('Sklad provisioning — haqiqiy PostgreSQL', () => {
     await svc.provisionTenant(t2);
     const n1 = warehouseDatabaseNames(t1);
     const n2 = warehouseDatabaseNames(t2);
-    const url = new URL(PG_URL!);
-    url.username = n1.databaseRole;
+    // 1-kompaniyaning HAQIQIY ulanishi (Vault'dagi parol bilan). Avval provisioner
+    // paroli ishlatilgan edi — parol so'raladigan serverda (scram) ulanish
+    // huquq tekshiruvigacha yetmay 28P01 (parol xato) bilan to'xtardi.
+    const db1 = fake.tables.warehouse_tenant_databases!.find((r) => r.tenant_id === t1)!;
+    const secret1 = [...fake.secrets.values()].find((x) => x.id === db1.vault_secret_id)!.value;
+    const ssl =
+      process.env.WAREHOUSE_DATABASE_SSLMODE === 'disable'
+        ? false
+        : { rejectUnauthorized: process.env.WAREHOUSE_DATABASE_REJECT_UNAUTHORIZED !== 'false' };
+
+    // Nazorat: shu login/parol O'Z bazasiga ulanadi (ya'ni parol to'g'ri).
+    const own = new Client({ connectionString: secret1, ssl });
+    await own.connect();
+    expect((await own.query('SELECT current_user AS u')).rows[0].u).toBe(n1.databaseRole);
+    await own.end();
+
+    // Xuddi shu login/parol bilan 2-kompaniya bazasiga — rad (CONNECT huquqi yo'q).
+    const url = new URL(secret1);
     url.pathname = `/${n2.databaseName}`;
-    const c = new Client({ connectionString: url.toString() });
+    const c = new Client({ connectionString: url.toString(), ssl });
     // 42501 = insufficient_privilege (server tili qanday bo'lmasin — kod bo'yicha)
     await expect(c.connect()).rejects.toMatchObject({ code: '42501' });
     await c.end().catch(() => {});
