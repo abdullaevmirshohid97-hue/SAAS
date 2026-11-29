@@ -47,7 +47,9 @@ env_val() { grep -E "^(export[[:space:]]+)?$1=" "$REPO/.env.local" 2>/dev/null |
 cd "$REPO"
 
 log "Repo yangilanmoqda"
-git fetch -q origin main && git checkout -q main && git pull --ff-only -q origin main
+# `a && b && c` da a/b yiqilsa set -e TO'XTATMAYDI (eski kod jimgina deploy bo'lardi) — shuning uchun || die.
+git fetch -q origin main && git checkout -q main && git pull --ff-only -q origin main \
+  || die "git fetch/pull xato — internet yoki serverdagi lokal o'zgarish (git status)"
 HEAD_SHA="$(git rev-parse --short HEAD)"
 ok "Repo: $HEAD_SHA — $(git log -1 --pretty=%s)"
 [ -f apps/api/src/sklad-main.ts ] || die "Sklad kodi main'da yo'q (sklad-main.ts) — PR merge qilinganmi?"
