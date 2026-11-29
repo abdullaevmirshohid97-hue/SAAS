@@ -77,9 +77,7 @@ export const MovementSchema = z
 export type MovementInput = z.infer<typeof MovementSchema>;
 
 /** Hujjat turi → ledger yozuvlari (ko'chirish = chiqim + kirim). */
-export function ledgerRowsFor(
-  m: MovementInput,
-): Array<{
+export function ledgerRowsFor(m: MovementInput): Array<{
   warehouse_id: string;
   product_id: string;
   movement_type: string;

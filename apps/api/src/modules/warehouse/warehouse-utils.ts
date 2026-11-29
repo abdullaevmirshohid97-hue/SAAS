@@ -80,3 +80,38 @@ export function redactInfraError(error: unknown): string {
     .replace(/PASSWORD\s+'[^']*'/gi, "PASSWORD '[redacted]'")
     .slice(0, 500);
 }
+
+/** RegExp uchun matnni xavfsiz qiladi (nuqta va boshqa maxsus belgilar). */
+export function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Sklad API CORS: admin.clary.uz (Super Admin), asosiy domen va kompaniya
+ * subdomenlari (`<slug>.sklad.clary.uz`). Nuqtalar ESCAPE qilinadi — aks holda
+ * `a-skladxclary.uz` kabi o'xshash begona domen ham o'tib ketardi.
+ */
+export function skladCorsOrigin(
+  baseDomain: string,
+  extraOrigins: string = process.env.SKLAD_CORS_ORIGINS ?? '',
+  production: boolean = process.env.NODE_ENV === 'production',
+) {
+  const tenant = new RegExp(
+    `^https://[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?\\.${escapeRegExp(baseDomain)}$`,
+  );
+  const fixed = new Set([
+    'https://admin.clary.uz',
+    `https://${baseDomain}`,
+    ...extraOrigins
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ]);
+  return (origin: string | undefined, cb: (err: Error | null, allow?: boolean) => void) => {
+    // Origin yo'q (curl, server→server) — CORS emas, ruxsat (auth baribir shart).
+    if (!origin) return cb(null, true);
+    if (fixed.has(origin) || tenant.test(origin)) return cb(null, true);
+    if (!production && /^http:\/\/localhost:\d+$/.test(origin)) return cb(null, true);
+    return cb(null, false);
+  };
+}

@@ -2,9 +2,46 @@ import { describe, expect, it } from 'vitest';
 
 import {
   quotePostgresIdentifier,
+  skladCorsOrigin,
   warehouseDatabaseNames,
   warehouseHostname,
 } from './warehouse-utils';
+
+function allowed(check: ReturnType<typeof skladCorsOrigin>, origin: string | undefined) {
+  let result: boolean | undefined;
+  check(origin, (_err, allow) => {
+    result = allow;
+  });
+  return result;
+}
+
+describe('Sklad CORS', () => {
+  const prod = skladCorsOrigin('sklad.clary.uz', '', true);
+
+  it('allows Super Admin, the base domain and tenant subdomains', () => {
+    expect(allowed(prod, 'https://admin.clary.uz')).toBe(true);
+    expect(allowed(prod, 'https://sklad.clary.uz')).toBe(true);
+    expect(allowed(prod, 'https://company-01.sklad.clary.uz')).toBe(true);
+    expect(allowed(prod, undefined)).toBe(true);
+  });
+
+  it('rejects look-alike domains (dots are escaped)', () => {
+    expect(allowed(prod, 'https://a-skladxclary.uz')).toBe(false);
+    expect(allowed(prod, 'https://company.skladxclary.uz')).toBe(false);
+    expect(allowed(prod, 'https://company.sklad.clary.uz.evil.com')).toBe(false);
+    expect(allowed(prod, 'http://company.sklad.clary.uz')).toBe(false);
+    expect(allowed(prod, 'https://a.b.sklad.clary.uz')).toBe(false);
+  });
+
+  it('allows localhost only outside production, and extra origins from env', () => {
+    expect(allowed(prod, 'http://localhost:5180')).toBe(false);
+    expect(allowed(skladCorsOrigin('sklad.clary.uz', '', false), 'http://localhost:5180')).toBe(
+      true,
+    );
+    const extra = skladCorsOrigin('sklad.clary.uz', 'https://x.example, https://y.example', true);
+    expect(allowed(extra, 'https://y.example')).toBe(true);
+  });
+});
 
 describe('warehouse tenant utilities', () => {
   it('builds a tenant hostname under the configured warehouse base domain', () => {

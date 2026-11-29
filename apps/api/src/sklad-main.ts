@@ -7,6 +7,7 @@ import { GlobalExceptionFilter } from './common/filters/global-exception.filter'
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { SupabaseService } from './common/services/supabase.service';
 import { SkladAppModule } from './modules/warehouse/sklad-app.module';
+import { skladCorsOrigin } from './modules/warehouse/warehouse-utils';
 
 // =============================================================================
 // CLARY Sklad API — alohida jarayon (pm2: clary-sklad-api, port SKLAD_API_PORT=4100)
@@ -15,26 +16,6 @@ import { SkladAppModule } from './modules/warehouse/sklad-app.module';
 // o'zgarmay keladi (kompaniya shundan aniqlanadi). Clinic API'ga (4000) tegmaydi:
 // Sklad qulasa yoki qayta ishga tushsa ham klinikalar ishlayveradi.
 // =============================================================================
-
-/** admin.clary.uz (Super Admin) va kompaniya subdomenlari. */
-export function skladCorsOrigin(baseDomain: string) {
-  const escaped = baseDomain.replace(/[.]/g, '\.');
-  const tenant = new RegExp(`^https://[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?\.${escaped}$`);
-  const fixed = new Set([
-    'https://admin.clary.uz',
-    `https://${baseDomain}`,
-    ...(process.env.SKLAD_CORS_ORIGINS ?? '').split(',').filter(Boolean),
-  ]);
-  return (origin: string | undefined, cb: (err: Error | null, allow?: boolean) => void) => {
-    // Origin yo'q (curl, server→server) — CORS emas, ruxsat (auth baribir shart).
-    if (!origin) return cb(null, true);
-    if (fixed.has(origin) || tenant.test(origin)) return cb(null, true);
-    if (process.env.NODE_ENV !== 'production' && /^http:\/\/localhost:\d+$/.test(origin)) {
-      return cb(null, true);
-    }
-    return cb(null, false);
-  };
-}
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(SkladAppModule, {
