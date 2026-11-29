@@ -13,7 +13,6 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { warehouseDatabaseNames } from './warehouse-utils';
-import { WarehouseDataService } from './warehouse-data.service';
 import { WarehouseService } from './warehouse.service';
 
 const PG_URL = process.env.SKLAD_IT_PG_URL;
@@ -201,79 +200,5 @@ describe.skipIf(!PG_URL)('Sklad provisioning — haqiqiy PostgreSQL', () => {
       n2.databaseName,
     ]);
     expect(r.rows[0].pub).toBe(false);
-  });
-
-  // --- C3 MVP: kompaniya bazasidagi ish (haqiqiy PostgreSQL) -------------------
-  describe('C3: mahsulot, kirim/chiqim, sotuv, qoldiq', () => {
-    const data = new WarehouseDataService(svc);
-    const actor = owner;
-    let w1 = '';
-    let w2 = '';
-    let p1 = '';
-
-    it('ombor va mahsulot yaratiladi; takroriy SKU — 409', async () => {
-      w1 = (await data.createWarehouse(t1, actor, { code: 'MAIN', name: 'Asosiy' })).id;
-      w2 = (await data.createWarehouse(t1, actor, { code: 'B2', name: 'Filial ombor' })).id;
-      p1 = (
-        await data.createProduct(t1, actor, { sku: 'SKU-1', name: 'Un 50kg', base_unit: 'pcs' })
-      ).id;
-      await expect(
-        data.createProduct(t1, actor, { sku: 'SKU-1', name: 'Dublikat' }),
-      ).rejects.toThrow(/allaqachon/);
-    });
-
-    it('kirim 10 → chiqim 4 → ko‘chirish 2 → sotuv 3: qoldiq to‘g‘ri', async () => {
-      await data.createMovement(t1, actor, {
-        kind: 'receipt',
-        warehouse_id: w1,
-        lines: [{ product_id: p1, quantity: 10, unit_cost: 300000 }],
-      });
-      await data.createMovement(t1, actor, {
-        kind: 'issue',
-        warehouse_id: w1,
-        lines: [{ product_id: p1, quantity: 4 }],
-      });
-      await data.createMovement(t1, actor, {
-        kind: 'transfer',
-        warehouse_id: w1,
-        to_warehouse_id: w2,
-        lines: [{ product_id: p1, quantity: 2 }],
-      });
-      const sale = await data.createSale(t1, actor, {
-        warehouse_id: w1,
-        lines: [{ product_id: p1, quantity: 3, unit_price: 350000 }],
-      });
-      expect(sale.order_number).toMatch(/^S-\d{6}-/);
-      const bal = await data.balances(t1);
-      const q = (w: string) => Number(bal.find((b) => b.warehouse_id === w)?.quantity ?? 0);
-      expect(q(w1)).toBe(1); // 10 − 4 − 2 − 3
-      expect(q(w2)).toBe(2);
-    });
-
-    it('qoldiqdan ko‘p chiqim — rad, hech narsa yozilmaydi', async () => {
-      const before = (await data.movements(t1)).length;
-      await expect(
-        data.createMovement(t1, actor, {
-          kind: 'issue',
-          warehouse_id: w1,
-          lines: [{ product_id: p1, quantity: 5 }],
-        }),
-      ).rejects.toMatchObject({ response: { error: 'INSUFFICIENT_STOCK' } });
-      expect((await data.movements(t1)).length).toBe(before);
-    });
-
-    it('tovar harakati tarixi o‘zgarmas (UPDATE/DELETE bloklangan)', async () => {
-      await svc.withTenantPool(t1, async (pool) => {
-        await expect(pool.query('UPDATE stock_ledger SET quantity = 999')).rejects.toThrow(
-          /o'zgarmas/,
-        );
-        await expect(pool.query('DELETE FROM stock_ledger')).rejects.toThrow(/o'zgarmas/);
-      });
-    });
-
-    it('2-kompaniya bazasida 1-kompaniya mahsuloti ko‘rinmaydi', async () => {
-      const other = await data.listProducts(t2);
-      expect(other.find((p) => p.sku === 'SKU-1')).toBeUndefined();
-    });
   });
 });

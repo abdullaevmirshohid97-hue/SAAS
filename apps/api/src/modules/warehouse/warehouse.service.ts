@@ -11,7 +11,8 @@ import { Client, Pool, type ClientConfig } from 'pg';
 import { randomBytes } from 'node:crypto';
 
 import { SupabaseService } from '../../common/services/supabase.service';
-import { WAREHOUSE_INITIAL_SCHEMA, WAREHOUSE_SCHEMA_VERSION } from './warehouse-schema';
+import { migrateTenantDatabase } from './warehouse-migrate';
+import { WAREHOUSE_SCHEMA_VERSION } from './warehouse-schema';
 import {
   provisioningBackoffMs,
   provisioningFailureState,
@@ -301,15 +302,12 @@ export class WarehouseService implements OnModuleDestroy {
         });
         await tenantClient.connect();
         try {
-          for (const statement of WAREHOUSE_INITIAL_SCHEMA) await tenantClient.query(statement);
+          // Versiyali migratsiyalar (warehouse-migrate.ts) — yangi baza ham, eski ham.
+          await migrateTenantDatabase(tenantClient);
           await tenantClient.query(
             'INSERT INTO warehouse_meta (singleton, tenant_id, schema_version) VALUES (TRUE, $1, $2) ' +
               'ON CONFLICT (singleton) DO UPDATE SET schema_version = EXCLUDED.schema_version',
             [tenantId, WAREHOUSE_SCHEMA_VERSION],
-          );
-          await tenantClient.query(
-            'INSERT INTO warehouse_schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING',
-            [WAREHOUSE_SCHEMA_VERSION],
           );
           await tenantClient.query(
             'INSERT INTO warehouse_users (user_id, role) VALUES ($1, $2) ON CONFLICT (user_id) DO NOTHING',
@@ -515,6 +513,93 @@ export class WarehouseService implements OnModuleDestroy {
     if (rows.length > 1)
       throw new ConflictException(`${email} — bir nechta akkaunt, ID bilan bering`);
     return rows[0]!.id;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Kompaniya xodimlari (control-plane a'zoligi). Faqat warehouse_* jadvallari va
+  // profiles (o'qish) — Clinic ma'lumotlariga tegilmaydi.
+  // ---------------------------------------------------------------------------
+  async findProfileByEmail(
+    email: string,
+  ): Promise<{ id: string; full_name: string | null } | null> {
+    const { data, error } = await this.admin()
+      .from('profiles')
+      .select('id,full_name')
+      .ilike('email', email.trim().toLowerCase())
+      .limit(2);
+    if (error) throw new ServiceUnavailableException('CLARY akkauntlar ro‘yxati ochilmadi');
+    const rows = (data ?? []) as Array<{ id: string; full_name: string | null }>;
+    if (rows.length > 1) throw new ConflictException(`${email} — bir nechta akkaunt bor`);
+    return rows[0] ?? null;
+  }
+
+  /** Yangi CLARY akkaunti (email + parol) — kassir/omborchi uchun Google shart emas. */
+  async createIdentity(email: string, password: string, fullName: string | null): Promise<string> {
+    const { data, error } = await this.admin().auth.admin.createUser({
+      email: email.trim().toLowerCase(),
+      password,
+      email_confirm: true,
+      user_metadata: { full_name: fullName ?? undefined, sklad_user: true },
+    });
+    if (error || !data.user) {
+      if (/already|registered|exists/i.test(error?.message ?? '')) {
+        throw new ConflictException(
+          'Bu email bilan akkaunt allaqachon bor — parolsiz taklif qiling',
+        );
+      }
+      throw new ServiceUnavailableException(
+        'Akkaunt yaratilmadi: ' + (error?.message ?? 'nomaʼlum xato'),
+      );
+    }
+    return data.user.id;
+  }
+
+  async upsertMembership(
+    tenantId: string,
+    userId: string,
+    role: string,
+    status: 'ACTIVE' | 'SUSPENDED',
+  ) {
+    const { error } = await this.admin()
+      .from('warehouse_tenant_memberships')
+      .upsert(
+        { tenant_id: tenantId, user_id: userId, role, status },
+        { onConflict: 'tenant_id,user_id' },
+      );
+    if (error) throw new ServiceUnavailableException('A‘zolik saqlanmadi');
+  }
+
+  async listMemberships(tenantId: string) {
+    const { data, error } = await this.admin()
+      .from('warehouse_tenant_memberships')
+      .select('user_id,role,status,created_at')
+      .eq('tenant_id', tenantId);
+    if (error) throw new ServiceUnavailableException('A‘zolar ro‘yxati ochilmadi');
+    const rows = (data ?? []) as Array<{
+      user_id: string;
+      role: string;
+      status: string;
+      created_at: string;
+    }>;
+    const ids = rows.map((r) => r.user_id);
+    const profiles = new Map<string, { email: string | null; full_name: string | null }>();
+    if (ids.length) {
+      const { data: p } = await this.admin()
+        .from('profiles')
+        .select('id,email,full_name')
+        .in('id', ids);
+      for (const x of (p ?? []) as Array<{
+        id: string;
+        email: string | null;
+        full_name: string | null;
+      }>) {
+        profiles.set(x.id, { email: x.email, full_name: x.full_name });
+      }
+    }
+    return rows.map((r) => ({
+      ...r,
+      ...(profiles.get(r.user_id) ?? { email: null, full_name: null }),
+    }));
   }
 
   async withTenantPool<T>(tenantId: string, work: (pool: Pool) => Promise<T>): Promise<T> {
