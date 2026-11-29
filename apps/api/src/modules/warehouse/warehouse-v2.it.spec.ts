@@ -114,10 +114,24 @@ describe.skipIf(!PG_URL)('Sklad 2.0 — haqiqiy PostgreSQL', () => {
 
   // ---------------------------------------------------------------------------
   it('ESKI (1.1.0) baza 2.0.0 ga ko‘chadi: hujjatlar, qoldiq, tannarx saqlanadi', async () => {
+    // Prod'dagidek: baza va jadvallar egasi — kompaniya roli (superuser EMAS).
     const n = warehouseDatabaseNames(legacy);
+    await adminQuery(`CREATE ROLE "${n.databaseRole}" LOGIN PASSWORD 'legacy-test'`);
     await adminQuery(`CREATE DATABASE "${n.databaseName}"`);
+    await adminQuery(`REVOKE CONNECT, TEMPORARY ON DATABASE "${n.databaseName}" FROM PUBLIC`);
+    await adminQuery(
+      `GRANT CONNECT, TEMPORARY ON DATABASE "${n.databaseName}" TO "${n.databaseRole}"`,
+    );
+    await adminQuery('REVOKE CREATE ON SCHEMA public FROM PUBLIC', [], n.databaseName);
+    await adminQuery(
+      `GRANT USAGE, CREATE ON SCHEMA public TO "${n.databaseRole}"`,
+      [],
+      n.databaseName,
+    );
     const url = new URL(PG_URL!);
     url.pathname = `/${n.databaseName}`;
+    url.username = n.databaseRole;
+    url.password = 'legacy-test';
     const c = new Client({ connectionString: url.toString(), ssl });
     await c.connect();
     try {

@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "CLARY Sklad desktop — minimal ruxsatlar: printerlar, tashqi havola, deep-link. Interfeys sklad.clary.uz'dan (remote) yuklanadi.",
+  "windows": ["main"],
+  "local": true,
+  "remote": {
+    "urls": ["https://sklad.clary.uz/*", "https://*.sklad.clary.uz/*"]
+  },
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "deep-link:default",
+    "allow-list-printers",
+    "allow-print-raw",
+    "allow-open-external"
+  ]
+}

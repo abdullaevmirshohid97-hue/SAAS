@@ -70,6 +70,13 @@ PRIV="$(PGSSLMODE="${WH_SSL:-require}" psql -w "$WH_URL" -tAX -c \
 ok "Sklad Postgres: ulanish bor, CREATEDB + CREATEROLE"
 
 log "Control-plane migratsiyasi (Clinic Supabase'ga faqat YANGI warehouse_* obyektlar)"
+STATE_FILE="$REPO/.migrations-applied"; touch "$STATE_FILE"
+SIG="$(basename "$MIGRATION") $(sha256sum "$MIGRATION" | cut -d' ' -f1)"
+# Qayta deploy: migratsiya allaqachon qo'llangan bo'lsa Clinic Supabase'ga ulanish
+# SHART EMAS (Sklad 2.0 control-plane'ni o'zgartirmaydi).
+if grep -qxF "$SIG" "$STATE_FILE" && [ -z "${DATABASE_URL:-}" ]; then
+  ok "Migratsiya allaqachon qo'llangan ($(basename "$MIGRATION")) — Supabase tekshiruvi o'tkazib yuborildi"
+else
 if [ -z "${DATABASE_URL:-}" ]; then
   for f in "$REPO/.env.local" "$REPO/.env" "$REPO/apps/api/.env.local" "$HOME/.clary-db"; do
     [ -f "$f" ] || continue
@@ -84,8 +91,6 @@ if [ -z "${DATABASE_URL:-}" ]; then
   done
 fi
 [ -n "${DATABASE_URL:-}" ] || die "Clinic Supabase manzili topilmadi — DATABASE_URL=... bilan bering (D:/1997/PAROLLAR.md)"
-STATE_FILE="$REPO/.migrations-applied"; touch "$STATE_FILE"
-SIG="$(basename "$MIGRATION") $(sha256sum "$MIGRATION" | cut -d' ' -f1)"
 if grep -qxF "$SIG" "$STATE_FILE"; then
   ok "Migratsiya allaqachon qo'llangan"
 else
@@ -100,6 +105,7 @@ CHECK="$(psql -w "$DATABASE_URL" -tAX -c "
                        'upsert_warehouse_db_secret','get_warehouse_db_secret'));")"
 [ "$CHECK" = "5/4" ] || die "Control-plane tekshiruvi o'tmadi: '$CHECK' (kutilgan 5/4)"
 ok "5 jadval, 4 funksiya bor"
+fi
 
 # Sklad API Supabase'ga (control-plane + login tekshiruvi) Clinic bilan BIR XIL
 # kalitlar bilan ulanadi. 2026-07 hodisasi: .env.local'da kalitlar PLACEHOLDER
@@ -232,8 +238,9 @@ grep -q '^VITE_SUPABASE_URL=' apps/web-sklad/.env.local 2>/dev/null \
 NODE_OPTIONS="--max-old-space-size=${CLARY_BUILD_HEAP_MB:-3072}" pnpm --filter @clary/web-sklad build >/dev/null
 [ -f apps/web-sklad/dist/index.html ] || die "web-sklad build bo'lmadi"
 WWW_SKLAD=/var/www/sklad
-mkdir -p "$WWW_SKLAD"
-rm -rf "${WWW_SKLAD:?}"/*
+mkdir -p "$WWW_SKLAD" "$WWW_SKLAD/download"
+# download/ — desktop o'rnatuvchisi (sklad-desktop-release.ps1 yuklaydi) saqlanadi.
+find "${WWW_SKLAD:?}" -mindepth 1 -maxdepth 1 ! -name download -exec rm -rf {} +
 cp -r apps/web-sklad/dist/* "$WWW_SKLAD"/
 ok "/var/www/sklad yangilandi"
 

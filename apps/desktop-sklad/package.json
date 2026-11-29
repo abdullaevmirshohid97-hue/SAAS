@@ -1,0 +1,15 @@
+{
+  "name": "@clary/desktop-sklad",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "CLARY Sklad — Windows desktop qobig'i (Tauri 2). Interfeys https://sklad.clary.uz dan yuklanadi.",
+  "scripts": {
+    "tauri": "tauri",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
