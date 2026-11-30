@@ -8,6 +8,7 @@ import { http, type Paged, type Product, type Row } from '../lib/api';
 import { fmt, qty, unit } from '../lib/format';
 import { useScanner } from '../lib/scanner/use-scanner';
 import { CameraButton } from './camera-scan';
+import { Thumb } from './media';
 
 export type Picked = {
   product: Product;
@@ -141,7 +142,8 @@ export function ProductPicker({
                     i === hi ? 'bg-muted' : 'hover:bg-muted/60',
                   )}
                 >
-                  <span className="min-w-0">
+                  <Thumb image={p.image} size={36} alt={p.name} zoom={false} />
+                  <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{p.name}</span>
                     <span className="text-muted-foreground text-xs">
                       {p.sku}

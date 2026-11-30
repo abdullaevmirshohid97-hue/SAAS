@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Thumb } from '../components/media';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FileDown, Printer } from 'lucide-react';
@@ -218,17 +219,24 @@ export default function StockPage() {
                       onClick={() => setCard(r)}
                     >
                       <Td>
-                        <div className="font-medium">{r.product_name}</div>
-                        <div className="text-muted-foreground text-xs">
-                          {r.sku}
-                          {r.category_name ? ` · ${r.category_name}` : ''}
-                          {r.nearest_expiry ? ` · muddat ${dateOnly(r.nearest_expiry)}` : ''}
-                        </div>
-                        <div className="flex gap-1">
-                          {low && <Badge variant="warning">kam</Badge>}
-                          {Number(r.expired_qty) > 0 && (
-                            <Badge variant="destructive">muddati o‘tgan {qty(r.expired_qty)}</Badge>
-                          )}
+                        <div className="flex items-center gap-2">
+                          <Thumb image={r.image} size={36} alt={r.product_name} />
+                          <div className="min-w-0">
+                            <div className="font-medium">{r.product_name}</div>
+                            <div className="text-muted-foreground text-xs">
+                              {r.sku}
+                              {r.category_name ? ` · ${r.category_name}` : ''}
+                              {r.nearest_expiry ? ` · muddat ${dateOnly(r.nearest_expiry)}` : ''}
+                            </div>
+                            <div className="flex gap-1">
+                              {low && <Badge variant="warning">kam</Badge>}
+                              {Number(r.expired_qty) > 0 && (
+                                <Badge variant="destructive">
+                                  muddati o‘tgan {qty(r.expired_qty)}
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
                         </div>
                       </Td>
                       <Td>{r.warehouse_name}</Td>

@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 import { deviceKey } from './device';
+import type { MediaRef } from './image';
 
 // =============================================================================
 // CLARY Sklad — identifikatsiya CLARY bilan umumiy (Supabase Auth), ma'lumot esa
@@ -203,6 +204,8 @@ export type Product = Row & {
   track_lots: boolean;
   is_active: boolean;
   units: Array<{ id: string; name: string; factor: string; barcode: string | null }> | null;
+  /** Asosiy surat (imzolangan havolalar). */
+  image?: MediaRef | null;
 };
 
 export const api = {

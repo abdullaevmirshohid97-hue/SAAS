@@ -18,6 +18,7 @@ import {
 import { Button, Card, CardContent } from '@clary/ui-web';
 
 import { DocEditor, useDocument, type DocType } from '../components/doc-editor';
+import { DocAttachments, Thumb } from '../components/media';
 import {
   askReason,
   ErrorText,
@@ -282,13 +283,20 @@ export default function DocumentViewPage() {
                   <tr key={l.id}>
                     <Td>{l.line_no}</Td>
                     <Td>
-                      <div className="font-medium">{l.product_name}</div>
-                      <div className="text-muted-foreground text-xs">
-                        {l.sku}
-                        {l.lot_lot_no || l.lot_no ? ` · partiya ${l.lot_lot_no ?? l.lot_no}` : ''}
-                        {l.lot_expiry || l.expiry_date
-                          ? ` · muddat ${dateOnly(l.lot_expiry ?? l.expiry_date)}`
-                          : ''}
+                      <div className="flex items-center gap-2">
+                        <Thumb image={l.image} size={40} alt={l.product_name} />
+                        <div className="min-w-0">
+                          <div className="font-medium">{l.product_name}</div>
+                          <div className="text-muted-foreground text-xs">
+                            {l.sku}
+                            {l.lot_lot_no || l.lot_no
+                              ? ` · partiya ${l.lot_lot_no ?? l.lot_no}`
+                              : ''}
+                            {l.lot_expiry || l.expiry_date
+                              ? ` · muddat ${dateOnly(l.lot_expiry ?? l.expiry_date)}`
+                              : ''}
+                          </div>
+                        </div>
                       </div>
                     </Td>
                     {d.doc_type === 'count' ? (
@@ -345,6 +353,16 @@ export default function DocumentViewPage() {
               )}
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="p-4">
+          <DocAttachments
+            docId={d.id}
+            attachments={d.attachments ?? []}
+            canAdd={d.status !== 'cancelled' && can(perm)}
+          />
         </CardContent>
       </Card>
 

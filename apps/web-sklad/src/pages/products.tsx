@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Badge, Button, Card, CardContent, cn } from '@clary/ui-web';
 
+import { PendingPhotos, ProductPhotos, Thumb, uploadProductPhotos } from '../components/media';
 import { PartySelect } from '../components/product-picker';
 import {
   Empty,
@@ -183,16 +184,21 @@ export default function ProductsPage() {
                   return (
                     <tr key={p.id} className={cn(!p.is_active && 'opacity-50')}>
                       <Td>
-                        <div className="font-medium">{p.name}</div>
-                        <div className="text-muted-foreground text-xs">
-                          {p.sku}
-                          {p.barcode ? ` · ${p.barcode}` : ''}
-                          {p.brand ? ` · ${p.brand}` : ''}
-                          {(p.units ?? []).length
-                            ? ` · ${(p.units ?? []).map((u) => `${u.name}=${qty(u.factor)}`).join(', ')}`
-                            : ''}
+                        <div className="flex items-center gap-3">
+                          <Thumb image={p.image} size={44} alt={p.name} />
+                          <div className="min-w-0">
+                            <div className="font-medium">{p.name}</div>
+                            <div className="text-muted-foreground text-xs">
+                              {p.sku}
+                              {p.barcode ? ` · ${p.barcode}` : ''}
+                              {p.brand ? ` · ${p.brand}` : ''}
+                              {(p.units ?? []).length
+                                ? ` · ${(p.units ?? []).map((u) => `${u.name}=${qty(u.factor)}`).join(', ')}`
+                                : ''}
+                            </div>
+                            {p.track_lots && <Badge variant="info">partiyali</Badge>}
+                          </div>
                         </div>
-                        {p.track_lots && <Badge variant="info">partiyali</Badge>}
                       </Td>
                       <Td>{p.category_name ?? ''}</Td>
                       {showCost && (
@@ -305,6 +311,7 @@ function ProductDialog({
   const [f, setF] = useState({ ...EMPTY });
   const [units, setUnits] = useState<Array<{ name: string; factor: string; barcode: string }>>([]);
   const [similar, setSimilar] = useState<Row[]>([]);
+  const [pending, setPending] = useState<File[]>([]);
   useEffect(() => {
     const p = product ?? {};
     setF({
@@ -393,10 +400,19 @@ function ProductDialog({
     };
   };
   const save = useMutation({
-    mutationFn: () =>
-      editing
-        ? http.patch<Row>(`/products/${product!.id}`, payload())
-        : http.post<Row>('/products', payload()),
+    mutationFn: async () => {
+      if (editing) return http.patch<Row>(`/products/${product!.id}`, payload());
+      const r = await http.post<Row>('/products', payload());
+      // Yangi mahsulot: oldindan tanlangan suratlar endi yuklanadi (xato — mahsulotni bekor qilmaydi).
+      if (pending.length && can('products.photo')) {
+        try {
+          await uploadProductPhotos(r.id, pending);
+        } catch (e) {
+          toast.error(`Mahsulot saqlandi, lekin surat yuklanmadi: ${(e as Error).message}`);
+        }
+      }
+      return r;
+    },
     onSuccess: (r) => {
       toast.success(`${r.name} saqlandi (${r.sku})`);
       void qc.invalidateQueries({ queryKey: ['products'] });
@@ -448,8 +464,26 @@ function ProductDialog({
         </Field>
         {similar.length > 0 && (
           <div className="rounded-md bg-amber-50 p-2 text-xs text-amber-800 md:col-span-4 dark:bg-amber-950/30">
-            O‘xshash mahsulot bor: {similar.map((s) => `${s.name} (${s.sku})`).join('; ')} —
-            dublikat emasligiga ishonch hosil qiling.
+            <div className="mb-1">
+              O‘xshash mahsulot bor — dublikat emasligiga ishonch hosil qiling:
+            </div>
+            <div className="flex flex-wrap gap-3">
+              {similar.map((s) => (
+                <span key={s.id} className="flex items-center gap-1.5">
+                  <Thumb image={s.image} size={28} alt={s.name} />
+                  {s.name} ({s.sku})
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        {can('products.photo') && (
+          <div className="md:col-span-4">
+            {editing ? (
+              <ProductPhotos productId={product!.id} name={product!.name} />
+            ) : (
+              <PendingPhotos files={pending} onChange={setPending} />
+            )}
           </div>
         )}
         <Field label="Shtrix-kod" className="md:col-span-2">

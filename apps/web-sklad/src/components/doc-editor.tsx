@@ -7,6 +7,7 @@ import { Button, cn } from '@clary/ui-web';
 import { ApiError, http, type Product, type Row } from '../lib/api';
 import { useApp, useDefaultWarehouse, useWarehouses } from '../lib/ctx';
 import { DOC_TYPE, fmt, parseNum, qty, today, uid, unit } from '../lib/format';
+import { Thumb } from './media';
 import { PartySelect, ProductPicker, type Picked } from './product-picker';
 import { Field, Modal, NumInput, Select, Table, Td, TextInput, Th } from './ui';
 
@@ -117,6 +118,7 @@ export function DocEditor({
             sku: l.sku,
             base_unit: l.base_unit,
             units: [],
+            image: l.image ?? null,
           } as unknown as Product;
           const f = Number(l.unit_factor ?? 1);
           return {
@@ -202,6 +204,7 @@ export function DocEditor({
           sku: s.sku,
           base_unit: s.base_unit,
           units: [],
+          image: s.image ?? null,
         } as unknown as Product,
         units: [{ name: unit(s.base_unit), factor: 1 }],
         factor: 1,
@@ -488,10 +491,16 @@ export function DocEditor({
               return (
                 <tr key={l.key}>
                   <Td>
-                    <div className="font-medium">{l.product.name}</div>
-                    <div className="text-muted-foreground text-xs">
-                      {l.product.sku}
-                      {l.product.track_lots ? ' · partiyali' : ''}
+                    {/* Kirimda tovarni ko'z bilan tanish: surat qator boshida. */}
+                    <div className="flex items-center gap-2">
+                      <Thumb image={l.product.image} size={44} alt={l.product.name} />
+                      <div className="min-w-0">
+                        <div className="font-medium">{l.product.name}</div>
+                        <div className="text-muted-foreground text-xs">
+                          {l.product.sku}
+                          {l.product.track_lots ? ' · partiyali' : ''}
+                        </div>
+                      </div>
                     </div>
                   </Td>
                   {type === 'count' && !blind && <Td right>{qty(l.system)}</Td>}

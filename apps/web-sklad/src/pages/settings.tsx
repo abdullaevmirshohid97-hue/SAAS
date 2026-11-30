@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Download, Monitor, Plus, Printer, RefreshCw, ScanBarcode, Trash2 } from 'lucide-react';
+import {
+  Download,
+  Monitor,
+  Plus,
+  Printer,
+  RefreshCw,
+  ScanBarcode,
+  Smartphone,
+  Trash2,
+} from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { Badge, Button, Card, CardContent, cn } from '@clary/ui-web';
 
 import {
@@ -45,7 +55,7 @@ export default function SettingsPage() {
           { value: 'devices', label: 'Qurilmalar', hidden: !can('devices.manage') },
           { value: 'period', label: 'Davr yopish', hidden: !can('period.close') },
           { value: 'telegram', label: 'Telegram', hidden: !can('settings.manage') },
-          { value: 'desktop', label: 'Desktop ilova' },
+          { value: 'desktop', label: 'Ilovalar' },
         ]}
       />
       {tab === 'device' && <ThisDevice />}
@@ -1449,30 +1459,70 @@ function Telegram() {
 }
 
 function Desktop() {
+  const apk = `${window.location.origin}/download/CLARY-Sklad.apk`;
   return (
-    <Card>
-      <CardContent className="space-y-3 p-4 text-sm">
-        <div className="flex items-center gap-2 font-medium">
-          <Monitor className="h-5 w-5" /> CLARY Sklad — Windows desktop ilova
-        </div>
-        <ul className="text-muted-foreground list-disc space-y-1 pl-5">
-          <li>
-            Chek va yorliqlar so‘rovsiz (oynasiz) to‘g‘ridan printerga chiqadi: 58/80 mm termal,
-            Xprinter/TSC label (TSPL), kirill va QR buzilmaydi.
-          </li>
-          <li>Interfeys serverdan yuklanadi — sayt yangilansa desktop ham darhol yangilanadi.</li>
-          <li>USB/Bluetooth skaner, pul qutisi (printer orqali) ishlaydi.</li>
-        </ul>
-        <Button asChild>
-          <a href="/download/CLARY-Sklad-setup.exe">
-            <Download className="h-4 w-4" /> Yuklab olish (Windows)
-          </a>
-        </Button>
-        <p className="text-muted-foreground text-xs">
-          O‘rnatgach: Sozlamalar → Bu qurilma → Chek printeri: “Desktop ilova” va printerni tanlang
-          → Saqlash → Sinov cheki.
-        </p>
-      </CardContent>
-    </Card>
+    <div className="space-y-4">
+      <Card>
+        <CardContent className="flex flex-col gap-4 p-4 text-sm md:flex-row">
+          <div className="flex-1 space-y-3">
+            <div className="flex items-center gap-2 font-medium">
+              <Smartphone className="h-5 w-5" /> CLARY Sklad — Android telefon ilovasi
+            </div>
+            <ul className="text-muted-foreground list-disc space-y-1 pl-5">
+              <li>
+                Kamera bilan shtrix-kod/QR/DataMatrix o‘qish — kirim, inventarizatsiya, ko‘chirish.
+              </li>
+              <li>
+                Har bir mahsulot SURATI bilan: kirimda qutidagi tovar ko‘z bilan solishtiriladi;
+                telefonda surat olib darhol katalogga qo‘yiladi.
+              </li>
+              <li>
+                Suratlar serverda saqlanadi va har bir telefonda ham to‘planadi — ombor ichida
+                internet bo‘lmasa ham ko‘rinadi. Kirim navbatga yoziladi va internet kelganda o‘zi
+                yuboriladi.
+              </li>
+              <li>Nakladnoy/dalolatnoma suratini hujjatga biriktirish.</li>
+            </ul>
+            <Button asChild>
+              <a href="/download/CLARY-Sklad.apk">
+                <Download className="h-4 w-4" /> Yuklab olish (Android APK)
+              </a>
+            </Button>
+            <p className="text-muted-foreground text-xs">
+              Telefonda “Noma’lum manbalardan o‘rnatish”ga ruxsat bering. Kirish — shu saytdagi
+              email/parol yoki Google. Android 7.0+.
+            </p>
+          </div>
+          <div className="flex flex-col items-center gap-2 rounded-lg border p-3">
+            <QRCodeSVG value={apk} size={148} level="M" marginSize={0} />
+            <span className="text-muted-foreground text-xs">Telefon kamerasi bilan skanerlang</span>
+          </div>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardContent className="space-y-3 p-4 text-sm">
+          <div className="flex items-center gap-2 font-medium">
+            <Monitor className="h-5 w-5" /> CLARY Sklad — Windows desktop ilova
+          </div>
+          <ul className="text-muted-foreground list-disc space-y-1 pl-5">
+            <li>
+              Chek va yorliqlar so‘rovsiz (oynasiz) to‘g‘ridan printerga chiqadi: 58/80 mm termal,
+              Xprinter/TSC label (TSPL), kirill va QR buzilmaydi.
+            </li>
+            <li>Interfeys serverdan yuklanadi — sayt yangilansa desktop ham darhol yangilanadi.</li>
+            <li>USB/Bluetooth skaner, pul qutisi (printer orqali) ishlaydi.</li>
+          </ul>
+          <Button asChild>
+            <a href="/download/CLARY-Sklad-setup.exe">
+              <Download className="h-4 w-4" /> Yuklab olish (Windows)
+            </a>
+          </Button>
+          <p className="text-muted-foreground text-xs">
+            O‘rnatgach: Sozlamalar → Bu qurilma → Chek printeri: “Desktop ilova” va printerni
+            tanlang → Saqlash → Sinov cheki.
+          </p>
+        </CardContent>
+      </Card>
+    </div>
   );
 }
