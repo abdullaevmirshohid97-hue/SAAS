@@ -65,6 +65,15 @@ export const DocumentInput = z
     /** Ko'chirishni darhol qabul qilish (yo'lda bosqichisiz). */
     receive_now: z.boolean().default(true),
     confirm_duplicate: z.boolean().optional(),
+    /**
+     * Mobil oflayn navbat: bir xil kalit bilan qayta yuborilsa ikkinchi hujjat
+     * YARATILMAYDI — avvalgisi qaytadi (javob yo'qolgan tarmoq urinishlari).
+     */
+    idempotency_key: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9_.:-]{8,80}$/, 'idempotency_key: 8–80 belgi (harf, raqam, - _ . :)')
+      .optional(),
   })
   .superRefine((v, ctx) => {
     if (v.doc_type === 'transfer') {
@@ -211,6 +220,21 @@ export const ProductImportInput = z.object({
     .max(10000),
   /** Ixtiyoriy: miqdor ustuni bo'lsa — shu omborga boshlang'ich qoldiq hujjati. */
   opening_warehouse_id: uuid.optional().nullable(),
+});
+
+/**
+ * Surat yuklash (mahsulot yoki hujjat). JSON + base64: mobil (expo-file-system)
+ * va brauzer (canvas) uchun bir xil, multipart/multer'siz. Kichraytirish
+ * mijozda (asosiy ≤1600 px, kichik ≤400 px) — server faqat tekshiradi va saqlaydi.
+ */
+export const MediaUploadInput = z.object({
+  /** Asosiy surat: base64 yoki data:image/...;base64,... (≤ 3 MB; JSON tana chegarasi 5 MB). */
+  data: z.string().min(64).max(4_300_000),
+  /** Ro'yxatlar uchun kichik nusxa (≤ ~400 KB). Berilmasa — asosiy surat ishlatiladi. */
+  thumb: z.string().min(64).max(560_000).optional().nullable(),
+  note: optText(300),
+  /** Mahsulot: asosiy surat qilib belgilash (birinchi surat avtomatik asosiy). */
+  primary: z.boolean().optional(),
 });
 
 export const CategoryInput = z.object({

@@ -148,6 +148,19 @@ main() {
     warn "Zaxira o'tkazib yuborildi (--no-backup)"
   fi
 
+  # --- 2b) Suratlar papkasi + kunlik zaxira ---------------------------------------
+  # Mahsulot/hujjat suratlari diskda (kontent-adreslangan, o'zgarmaydi) → kunlik
+  # "hard-link" nusxa deyarli joy egallamaydi; 7 kun saqlanadi.
+  local media_dir
+  media_dir="$(env_val SKLAD_MEDIA_DIR)"; media_dir="${media_dir:-/var/lib/clary-sklad/media}"
+  mkdir -p "$media_dir" && chmod 750 "$media_dir"
+  cat > /etc/cron.d/clary-sklad-media-backup <<EOF
+# CLARY Sklad — suratlar zaxirasi (hard-link nusxa, 7 kun)
+45 3 * * * root d=/var/backups/clary-sklad/media-\$(date +\%F); [ -d "\$d" ] || cp -al "$media_dir" "\$d" 2>/dev/null || cp -a "$media_dir" "\$d"; find /var/backups/clary-sklad -maxdepth 1 -type d -name 'media-*' -mtime +7 -exec rm -rf {} +
+EOF
+  chmod 644 /etc/cron.d/clary-sklad-media-backup
+  ok "Suratlar: $media_dir (kunlik zaxira 03:45 → /var/backups/clary-sklad/media-*)"
+
   # --- 3) Deploy ---------------------------------------------------------------
   log "Deploy: API + web-sklad (scripts/deploy-sklad.sh --no-admin)"
   bash scripts/deploy-sklad.sh --no-admin
@@ -180,6 +193,12 @@ main() {
     [ "$code" = "401" ] || die "/warehouse/$p token'siz $code qaytardi (kutilgan 401) — eski API ishlayaptimi?"
   done
   ok "Yangi API yo'llari javob beradi (token'siz 401)"
+  # 2.1: suratlar — imzosiz havola 403 (eski API'da bu yo'l yo'q → 404)
+  code="$(http_code "http://127.0.0.1:$port_api/api/v1/warehouse-media/00000000-0000-4000-8000-000000000000/$(printf 'a%.0s' $(seq 1 64)).jpg")"
+  [ "$code" = "403" ] || die "/warehouse-media imzosiz $code qaytardi (kutilgan 403) — Sklad 2.1 API ishga tushmagan"
+  code="$(http_code -X POST "http://127.0.0.1:$port_api/api/v1/warehouse/products/00000000-0000-4000-8000-000000000000/images")"
+  [ "$code" = "401" ] || die "/products/:id/images token'siz $code qaytardi (kutilgan 401)"
+  ok "Suratlar API (2.1): imzoli havola va yuklash yo'llari bor"
   [ -f /var/www/sklad/index.html ] || die "/var/www/sklad/index.html yo'q"
   [ -f /var/www/sklad/desktop-auth.html ] || die "/var/www/sklad/desktop-auth.html yo'q (web-sklad eski build)"
   ok "web-sklad joylandi (/var/www/sklad)"
@@ -188,12 +207,18 @@ main() {
   else
     warn "https://sklad.clary.uz ni server ichidan tekshirib bo'lmadi (Caddy) — brauzerda oching"
   fi
-  local desktop_ok=false
+  local desktop_ok=false apk_ok=false
   if [ -f /var/www/sklad/download/CLARY-Sklad-setup.exe ]; then
     desktop_ok=true
     ok "Desktop o'rnatuvchi: https://sklad.clary.uz/download/CLARY-Sklad-setup.exe"
   else
     warn "Desktop o'rnatuvchi hali serverda yo'q (pastdagi 3-band)"
+  fi
+  if [ -f /var/www/sklad/download/CLARY-Sklad.apk ]; then
+    apk_ok=true
+    ok "Android ilova: https://sklad.clary.uz/download/CLARY-Sklad.apk"
+  else
+    warn "Android APK hali serverda yo'q (pastdagi 4-band)"
   fi
 
   printf "\n${G}📦 CLARY Sklad 2.0 ishlayapti: %s → %s${N}\n" "$prev_sha" "$(git rev-parse --short HEAD)"
@@ -210,6 +235,12 @@ EOF
     cat <<'EOF'
   3) Desktop o'rnatuvchini yuklash (Windows kompyuterdan, D:\SAAS ichida):
        powershell -ExecutionPolicy Bypass -File scripts\sklad-desktop-release.ps1 -SkipBuild -Upload
+EOF
+  fi
+  if ! $apk_ok; then
+    cat <<'EOF'
+  4) Android APK ni yuklash (Windows kompyuterdan, D:\SAAS ichida):
+       powershell -ExecutionPolicy Bypass -File scripts\sklad-mobile-build.ps1 -SkipPrebuild -Upload
 EOF
   fi
 }

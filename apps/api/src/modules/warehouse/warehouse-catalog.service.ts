@@ -21,6 +21,7 @@ import {
   WarehouseInput,
   WarehousePatch,
 } from './warehouse-inputs';
+import { listMedia, PRODUCT_IMAGE_COLS, PRODUCT_IMAGE_JOIN, withImage } from './warehouse-media';
 import { nameSimilarity, normalizeName } from './warehouse-posting';
 
 // =============================================================================
@@ -162,17 +163,19 @@ export class WarehouseCatalogService {
               (SELECT json_agg(json_build_object('id', u.id, 'name', u.name, 'factor', u.factor, 'barcode', u.barcode)
                       ORDER BY u.factor)
                  FROM product_units u WHERE u.product_id = p.id) AS units,
+              ${PRODUCT_IMAGE_COLS},
               count(*) OVER()::int AS total_count
          FROM base p
          LEFT JOIN s ON s.product_id = p.id
          LEFT JOIN product_categories c ON c.id = p.category_id
+         ${PRODUCT_IMAGE_JOIN}
          ${having}
         ORDER BY p.name
         LIMIT ${lim} OFFSET ${off}`,
       p,
     );
     return {
-      items: rows.map((r) => hideCost(a, r)),
+      items: rows.map((r) => withImage(a.tenantId, hideCost(a, r))),
       total: (rows[0]?.total_count as number | undefined) ?? 0,
     };
   }
@@ -181,12 +184,15 @@ export class WarehouseCatalogService {
     requirePerm(a, 'products.view');
     return this.db.pool(a.tenantId, async (pool) => {
       const r = await pool.query(
-        `SELECT p.*, c.name AS category_name, s.name AS default_supplier_name
+        `SELECT p.*, c.name AS category_name, s.name AS default_supplier_name, ${PRODUCT_IMAGE_COLS}
            FROM products p LEFT JOIN product_categories c ON c.id = p.category_id
-           LEFT JOIN suppliers s ON s.id = p.default_supplier_id WHERE p.id = $1`,
+           LEFT JOIN suppliers s ON s.id = p.default_supplier_id
+           ${PRODUCT_IMAGE_JOIN}
+          WHERE p.id = $1`,
         [id],
       );
       if (!r.rows[0]) throw new NotFoundException('Mahsulot topilmadi');
+      const images = await listMedia(pool, a.tenantId, 'product', id, r.rows[0].image_id ?? null);
       const units = await pool.query(
         'SELECT id, name, factor, barcode FROM product_units WHERE product_id = $1 ORDER BY factor',
         [id],
@@ -222,14 +228,18 @@ export class WarehouseCatalogService {
           WHERE product_id = $1 AND movement_type = 'sale' AND occurred_at > now() - interval '30 days'`,
         [id],
       );
-      return hideCost(a, {
-        ...r.rows[0],
-        units: units.rows,
-        stock: stock.rows.map((x) => hideCost(a, x)),
-        lots: lots.rows,
-        receipts: hasPerm(a, 'stock.value') ? receipts.rows : [],
-        sold_30d: num(sales30.rows[0]?.q),
-      });
+      return withImage(
+        a.tenantId,
+        hideCost(a, {
+          ...r.rows[0],
+          units: units.rows,
+          stock: stock.rows.map((x) => hideCost(a, x)),
+          lots: lots.rows,
+          receipts: hasPerm(a, 'stock.value') ? receipts.rows : [],
+          sold_30d: num(sales30.rows[0]?.q),
+          images,
+        }),
+      );
     });
   }
 
@@ -259,8 +269,10 @@ export class WarehouseCatalogService {
               p.is_active, p.vat_rate, p.last_cost, h.unit_id, h.unit_name, h.factor,
               COALESCE((SELECT sum(o.qty - o.reserved) FROM stock_onhand o WHERE o.product_id = p.id
                          AND ($3::uuid IS NULL OR o.warehouse_id = $3)), 0) AS available,
-              (SELECT o.avg_cost FROM stock_onhand o WHERE o.product_id = p.id AND o.warehouse_id = $3) AS avg_cost
+              (SELECT o.avg_cost FROM stock_onhand o WHERE o.product_id = p.id AND o.warehouse_id = $3) AS avg_cost,
+              ${PRODUCT_IMAGE_COLS}
          FROM hit h JOIN products p ON p.id = h.product_id
+         ${PRODUCT_IMAGE_JOIN}
         ORDER BY h.pri, p.is_active DESC
         LIMIT 5`,
       [keys, parsed.code || raw, wh],
@@ -280,7 +292,7 @@ export class WarehouseCatalogService {
       if (l[0]) lot = { lot_id: l[0].id, lot_no: l[0].lot_no, expiry_date: l[0].expiry_date };
     }
     return {
-      product: hideCost(a, rows[0]),
+      product: withImage(a.tenantId, hideCost(a, rows[0])),
       unit: rows[0].unit_id
         ? { id: rows[0].unit_id, name: rows[0].unit_name, factor: num(rows[0].factor) }
         : null,
@@ -300,14 +312,18 @@ export class WarehouseCatalogService {
     if (!tokens.length) return [];
     const rows = await this.db.query<{ id: string; name: string; sku: string }>(
       a.tenantId,
-      `SELECT id, name, sku FROM products WHERE name ILIKE ANY($1::text[]) LIMIT 300`,
+      `SELECT p.id, p.name, p.sku, ${PRODUCT_IMAGE_COLS}
+         FROM products p ${PRODUCT_IMAGE_JOIN}
+        WHERE p.name ILIKE ANY($1::text[]) LIMIT 300`,
       [tokens.slice(0, 3).map((t) => `%${t}%`)],
     );
+    // O'xshash (takror bo'lishi mumkin) mahsulotlar suratlari bilan — ko'z bilan solishtirish oson.
     return rows
       .map((r) => ({ ...r, score: Math.round(nameSimilarity(name, r.name) * 100) / 100 }))
       .filter((r) => r.score >= 0.55)
       .sort((x, y) => y.score - x.score)
-      .slice(0, 5);
+      .slice(0, 5)
+      .map((r) => withImage(a.tenantId, r));
   }
 
   private async assertBarcodesFree(c: PoolClient, codes: string[], exceptProduct: string | null) {

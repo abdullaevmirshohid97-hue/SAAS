@@ -20,6 +20,7 @@ import { WarehouseCatalogService } from './warehouse-catalog.service';
 import { parseInput } from './warehouse-db';
 import { WarehouseDocumentsService } from './warehouse-documents.service';
 import { CancelInput } from './warehouse-inputs';
+import { WarehouseMediaService } from './warehouse-media';
 import { WarehouseMembershipGuard, type WarehouseRequest } from './warehouse-membership.guard';
 import { WarehouseMoneyService } from './warehouse-money.service';
 import { WarehouseReportsService } from './warehouse-reports.service';
@@ -43,6 +44,7 @@ export class WarehouseApiController {
     private readonly docs: WarehouseDocumentsService,
     private readonly money: WarehouseMoneyService,
     private readonly reports: WarehouseReportsService,
+    private readonly media: WarehouseMediaService,
   ) {}
 
   private a(req: WarehouseRequest) {
@@ -204,6 +206,39 @@ export class WarehouseApiController {
     return this.catalog.generateBarcode(await this.a(req), id);
   }
 
+  // --- Mahsulot suratlari ---------------------------------------------------------
+  @Get('products/:id/images')
+  async productImages(@Req() req: WarehouseRequest, @Param('id', UUID) id: string) {
+    return this.media.listProductImages(await this.a(req), id);
+  }
+
+  @Post('products/:id/images')
+  async addProductImage(
+    @Req() req: WarehouseRequest,
+    @Param('id', UUID) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.media.addProductImage(await this.a(req), id, body);
+  }
+
+  @Post('products/:id/images/:mediaId/primary')
+  async primaryProductImage(
+    @Req() req: WarehouseRequest,
+    @Param('id', UUID) id: string,
+    @Param('mediaId', UUID) mediaId: string,
+  ) {
+    return this.media.setPrimaryImage(await this.a(req), id, mediaId);
+  }
+
+  @Delete('products/:id/images/:mediaId')
+  async removeProductImage(
+    @Req() req: WarehouseRequest,
+    @Param('id', UUID) id: string,
+    @Param('mediaId', UUID) mediaId: string,
+  ) {
+    return this.media.removeProductImage(await this.a(req), id, mediaId);
+  }
+
   @Get('categories')
   async categories(@Req() req: WarehouseRequest) {
     return this.catalog.listCategories(await this.a(req));
@@ -300,6 +335,24 @@ export class WarehouseApiController {
   async cancel(@Req() req: WarehouseRequest, @Param('id', UUID) id: string, @Body() body: unknown) {
     const v = parseInput(CancelInput, body);
     return this.docs.cancel(await this.a(req), id, v.reason);
+  }
+
+  @Post('documents/:id/attachments')
+  async addAttachment(
+    @Req() req: WarehouseRequest,
+    @Param('id', UUID) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.media.addDocumentAttachment(await this.a(req), id, body);
+  }
+
+  @Delete('documents/:id/attachments/:mediaId')
+  async removeAttachment(
+    @Req() req: WarehouseRequest,
+    @Param('id', UUID) id: string,
+    @Param('mediaId', UUID) mediaId: string,
+  ) {
+    return this.media.removeDocumentAttachment(await this.a(req), id, mediaId);
   }
 
   // --- Qoldiq, hisobotlar, aqlli qatlam --------------------------------------------------

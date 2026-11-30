@@ -6,6 +6,7 @@ import { hideCost } from './warehouse-catalog.service';
 import { num, parseInput, WarehouseTenantDb } from './warehouse-db';
 import { SALES_SIGN_SQL, WarehouseDocumentsService } from './warehouse-documents.service';
 import { dateStr } from './warehouse-inputs';
+import { PRODUCT_IMAGE_COLS, PRODUCT_IMAGE_JOIN, withImage } from './warehouse-media';
 import {
   classifyAbc,
   classifyXyz,
@@ -86,13 +87,15 @@ export class WarehouseReportsService {
               o.avg_cost, round(o.qty * o.avg_cost, 2) AS stock_value, p.sale_price, p.min_qty, p.max_qty,
               o.last_in_at, o.last_out_at, round(COALESCE(s.q, 0) / 30.0, 3) AS daily_avg,
               CASE WHEN COALESCE(s.q, 0) > 0 THEN round((o.qty - o.reserved) / (s.q / 30.0), 1) END AS days_left,
-              to_char(e.nearest_expiry, 'YYYY-MM-DD') AS nearest_expiry, COALESCE(e.expired_qty, 0) AS expired_qty
+              to_char(e.nearest_expiry, 'YYYY-MM-DD') AS nearest_expiry, COALESCE(e.expired_qty, 0) AS expired_qty,
+              ${PRODUCT_IMAGE_COLS}
          FROM stock_onhand o
          JOIN products p ON p.id = o.product_id
          JOIN warehouses w ON w.id = o.warehouse_id
          LEFT JOIN product_categories c ON c.id = p.category_id
          LEFT JOIN sales s ON s.warehouse_id = o.warehouse_id AND s.product_id = o.product_id
          LEFT JOIN exp e ON e.warehouse_id = o.warehouse_id AND e.product_id = o.product_id
+         ${PRODUCT_IMAGE_JOIN}
         WHERE ($1::uuid[] IS NULL OR o.warehouse_id = ANY($1::uuid[]))
           AND ($2::text IS NULL OR p.name ILIKE '%' || $2 || '%' OR p.sku ILIKE $2 || '%' OR p.barcode = $2)
           AND ($3::uuid IS NULL OR p.category_id = $3)
@@ -127,7 +130,7 @@ export class WarehouseReportsService {
     const show = hasPerm(a, 'stock.value');
     return {
       as_of: null,
-      items: rows.map((r) => hideCost(a, r)),
+      items: rows.map((r) => withImage(a.tenantId, hideCost(a, r))),
       totals: show ? totals : { ...totals, value: undefined },
     };
   }

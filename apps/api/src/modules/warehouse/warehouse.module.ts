@@ -9,6 +9,8 @@ import { WarehouseAdminController, SkladAccountController } from './warehouse.co
 import { WarehouseTenantDb } from './warehouse-db';
 import { WarehouseDigestWorker } from './warehouse-digest.worker';
 import { WarehouseDocumentsService } from './warehouse-documents.service';
+import { WarehouseMediaService } from './warehouse-media';
+import { WarehouseMediaController } from './warehouse-media.controller';
 import { WarehouseMembershipGuard } from './warehouse-membership.guard';
 import { WarehouseMoneyService } from './warehouse-money.service';
 import { WarehouseReportsService } from './warehouse-reports.service';
@@ -21,8 +23,14 @@ import { WarehouseProvisioningWorker } from './warehouse.worker';
  * import qiladi — CLARY Clinic AppModule'ga QO'SHILMAYDI.
  */
 @Module({
-  controllers: [WarehouseAdminController, SkladAccountController, WarehouseApiController],
+  controllers: [
+    WarehouseAdminController,
+    SkladAccountController,
+    WarehouseApiController,
+    WarehouseMediaController,
+  ],
   providers: [
+    WarehouseMediaService,
     SupabaseService,
     WarehouseService,
     WarehouseTenantDb,

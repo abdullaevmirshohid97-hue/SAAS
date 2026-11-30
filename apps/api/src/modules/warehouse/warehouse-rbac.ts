@@ -30,6 +30,7 @@ export const PERMISSIONS = [
   // Katalog
   { key: 'products.view', group: 'Katalog', label: 'Mahsulotlarni ko‘rish' },
   { key: 'products.manage', group: 'Katalog', label: 'Mahsulot qo‘shish/tahrirlash, narxlar' },
+  { key: 'products.photo', group: 'Katalog', label: 'Mahsulot suratini qo‘shish' },
   { key: 'products.import', group: 'Katalog', label: 'Excel import' },
   // Sotuv
   { key: 'pos.sell', group: 'Sotuv', label: 'Kassada sotish' },
@@ -81,6 +82,8 @@ const STOREKEEPER: Permission[] = [
   'docs.count',
   'docs.opening',
   'products.view',
+  // Kirimda mahsulotni suratga olib qo'yish — omborchining kundalik ishi.
+  'products.photo',
   'parties.view',
 ];
 const CASHIER: Permission[] = [

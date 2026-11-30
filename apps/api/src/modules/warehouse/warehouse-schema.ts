@@ -647,9 +647,44 @@ const V2_0_0: readonly string[] = [
   )`,
 ];
 
+/**
+ * 2.1.0 — mahsulot suratlari va hujjat ilovalari (masalan, nakladnoy surati).
+ * Faylning O'ZI diskda (SKLAD_MEDIA_DIR/<tenant>/<aa>/<sha256>.<ext>), bazada
+ * faqat metama'lumot. Kontent-adreslangan: bir xil surat bir marta saqlanadi,
+ * qurilmalar ham sha256 bo'yicha keshlaydi (eskirmaydi). O'chirish — yumshoq.
+ */
+const V2_1_0: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS media (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_type TEXT NOT NULL CHECK (owner_type IN ('product', 'document')),
+    owner_id UUID NOT NULL,
+    sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    ext TEXT NOT NULL CHECK (ext IN ('jpg', 'png', 'webp')),
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    width INTEGER,
+    height INTEGER,
+    thumb_sha256 TEXT NOT NULL CHECK (thumb_sha256 ~ '^[0-9a-f]{64}$'),
+    thumb_ext TEXT NOT NULL CHECK (thumb_ext IN ('jpg', 'png', 'webp')),
+    thumb_bytes INTEGER NOT NULL CHECK (thumb_bytes > 0),
+    sort INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    device_id UUID REFERENCES devices(id) ON DELETE SET NULL,
+    created_by UUID,
+    created_at ${ts},
+    deleted_at TIMESTAMPTZ,
+    deleted_by UUID
+  )`,
+  // Bitta egaga bir xil surat ikki marta biriktirilmaydi (mobil qayta yuborishi — idempotent).
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_media_owner_sha ON media (owner_type, owner_id, sha256)
+     WHERE deleted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_media_owner ON media (owner_type, owner_id, sort) WHERE deleted_at IS NULL`,
+  `ALTER TABLE products ADD COLUMN IF NOT EXISTS image_id UUID REFERENCES media(id) ON DELETE SET NULL`,
+];
+
 export const WAREHOUSE_MIGRATIONS: readonly WarehouseMigration[] = [
   { version: '1.1.0', statements: BASELINE_1_1_0 },
   { version: '2.0.0', statements: V2_0_0 },
+  { version: '2.1.0', statements: V2_1_0 },
 ];
 
 export const WAREHOUSE_SCHEMA_VERSION =

@@ -31,6 +31,7 @@ import {
   receiptUnitCost,
   tashkentToday,
 } from './warehouse-posting';
+import { listMedia, PRODUCT_IMAGE_COLS, PRODUCT_IMAGE_JOIN, withImage } from './warehouse-media';
 import { DOC_PERMISSION } from './warehouse-rbac';
 import { WarehouseSettingsService, type Settings } from './warehouse-settings';
 
@@ -253,14 +254,17 @@ export class WarehouseDocumentsService {
                 COALESCE((SELECT sum(r.quantity) FROM stock_document_lines r JOIN stock_documents rd ON rd.id = r.document_id
                            WHERE r.source_line_id = li.id AND rd.doc_type = 'return_in' AND rd.status = 'posted'), 0) AS returned_qty,
                 COALESCE((SELECT sum(l.quantity * l.unit_cost) FROM stock_ledger l
-                           WHERE l.line_id = li.id AND l.movement_type IN ('sale', 'issue', 'return_out', 'transfer_out', 'adjustment_out')), 0) AS cost_value
+                           WHERE l.line_id = li.id AND l.movement_type IN ('sale', 'issue', 'return_out', 'transfer_out', 'adjustment_out')), 0) AS cost_value,
+                ${PRODUCT_IMAGE_COLS}
            FROM stock_document_lines li
            JOIN products p ON p.id = li.product_id
            LEFT JOIN stock_lots lt ON lt.id = li.lot_id
+           ${PRODUCT_IMAGE_JOIN}
           WHERE li.document_id = $1
           ORDER BY li.line_no`,
         [id],
       );
+      const attachments = await listMedia(pool, a.tenantId, 'document', id);
       const payments = await pool.query(
         `SELECT pm.id, pm.number, pm.direction, pm.kind, pm.amount, pm.amount_currency, pm.currency,
                 pm.reverses_id, pm.created_at, ca.name AS account_name, ca.kind AS account_kind
@@ -273,7 +277,13 @@ export class WarehouseDocumentsService {
           WHERE source_document_id = $1 ORDER BY created_at`,
         [id],
       );
-      return { ...doc, lines: lines.rows, payments: payments.rows, related: related.rows };
+      return {
+        ...doc,
+        lines: lines.rows.map((l) => withImage(a.tenantId, l)),
+        payments: payments.rows,
+        related: related.rows,
+        attachments,
+      };
     });
   }
 
@@ -284,7 +294,27 @@ export class WarehouseDocumentsService {
     const input = parseInput(DocumentInput, body);
     this.checkPerms(a, input);
     return this.db.tx(a.tenantId, async (c) => {
-      const { id, warnings } = await this.createInTx(c, a, input, {});
+      // Oflayn navbat / tarmoq qayta urinishi: shu kalit bilan hujjat bo'lsa — o'sha qaytadi.
+      if (input.idempotency_key) {
+        const dup = await c.query<{ id: string; created_by: string | null }>(
+          `SELECT id, number, status, doc_type, total, total_base, cost_total, created_by
+             FROM stock_documents WHERE idempotency_key = $1`,
+          [input.idempotency_key],
+        );
+        if (dup.rows[0]) {
+          const { created_by, ...prev } = dup.rows[0];
+          if (created_by !== a.userId) {
+            throw new ConflictException({
+              error: 'IDEMPOTENCY_KEY_USED',
+              message: 'Bu kalit boshqa hujjatda ishlatilgan',
+            });
+          }
+          return { ...prev, warnings: [] as string[], replay: true };
+        }
+      }
+      const { id, warnings } = await this.createInTx(c, a, input, {
+        idempotencyKey: input.idempotency_key ?? null,
+      });
       let result: { warnings: string[] } = { warnings };
       if (input.post) {
         const r = await this.postInTx(c, a, id, { receiveNow: input.receive_now });
