@@ -187,6 +187,101 @@ export interface DoctorQueueRow {
   note: { id: string; is_final: boolean } | null;
 }
 
+/** Yagona jurnal yozuvi (lenta va eksport). */
+export interface JournalFeedEntry {
+  id: string;
+  source:
+    | 'transaction'
+    | 'pharmacy_sale'
+    | 'inpatient_stay'
+    | 'inpatient_ledger'
+    | 'inpatient_discharge'
+    | 'inpatient_transfer'
+    | 'appointment'
+    | 'expense'
+    | 'inpatient_assignment'
+    | 'inpatient_doctor_change'
+    | 'inpatient_meal_period'
+    | 'shift_opened'
+    | 'shift_closed';
+  ref_id: string;
+  occurred_at: string;
+  patient_id: string | null;
+  patient_name: string | null;
+  patient_phone: string | null;
+  doctor_name: string | null;
+  diagnosis: string | null;
+  /** Maydon darajasidagi xavfsizlik yashirgan bo'lsa */
+  diagnosis_hidden?: boolean;
+  amount_uzs: number;
+  status: 'paid' | 'debt' | 'refund' | 'expense' | 'pending' | 'partial' | 'transfer';
+  payment_method: string | null;
+  description: string | null;
+  note: string | null;
+  cashier_name: string | null;
+  is_void: boolean;
+  department?: string | null;
+  items?: Array<{ name: string; quantity: number; amount_uzs: number }>;
+}
+
+export type JournalFeedQuery = {
+  from?: string;
+  to?: string;
+  source?:
+    | 'all'
+    | 'transactions'
+    | 'pharmacy'
+    | 'inpatient'
+    | 'ledger'
+    | 'appointments'
+    | 'expenses'
+    | 'shifts';
+  search?: string;
+  amount?: number;
+  amount_tolerance?: number;
+  include_void?: boolean;
+  register?: 'reception' | 'inpatient';
+};
+
+/** Excel/PDF uchun xizmatlar hisoboti (davrdagi barcha xizmatlar). */
+export interface AnalyticsServicesReport {
+  range: { from: string; to: string };
+  /** 200 tadan ko'p xizmat — eng kattalari olingan */
+  truncated: boolean;
+  services: Array<{
+    service_id: string;
+    service_name: string;
+    count: number;
+    revenue_uzs: number;
+    /** Tannarx — ruxsati yo'q rolga null (cost_uzs_hidden) */
+    cost_uzs: number | null;
+    cost_uzs_hidden?: boolean;
+    doctors: Array<{ name: string; times: number }>;
+    daily: Array<{ day: string; count: number; revenue: number }>;
+  }>;
+}
+
+/** Excel/PDF uchun shifokorlar hisoboti; doctor_id berilsa — cheklar ro'yxati bilan. */
+export interface AnalyticsDoctorReport {
+  range: { from: string; to: string };
+  truncated: boolean;
+  doctors: Array<{
+    doctor_id: string;
+    doctor_name: string;
+    visits: number;
+    patients: number;
+    revenue_uzs: number;
+    commission_uzs: number;
+    services: Array<{ service_name: string; count: number; revenue_uzs: number }>;
+  }>;
+  visits?: Array<{
+    at: string;
+    patient_name: string | null;
+    services: Array<{ name: string; quantity: number; amount_uzs: number }>;
+    amount_uzs: number;
+  }>;
+}
+
 export interface InpatientDebtor {
   stay_id: string;
   patient_id: string;
@@ -1810,6 +1905,19 @@ export class ClaryApiClient {
           Object.fromEntries(
             Object.entries(params ?? {}).filter(([, v]) => v !== undefined),
           ) as Record<string, string>,
+        ).toString()}`,
+      ),
+    /** Excel/PDF: filtrlarga mos BARCHA yozuvlar (holat filtri serverda). */
+    exportRows: (
+      params: JournalFeedQuery & { status?: 'all' | 'pending' | 'paid' | 'debt' } = {},
+    ) =>
+      this.get<{ items: JournalFeedEntry[]; truncated: boolean; max_rows: number }>(
+        `/api/v1/journal/export?${new URLSearchParams(
+          Object.fromEntries(
+            Object.entries(params)
+              .filter(([, v]) => v !== undefined && v !== '')
+              .map(([k, v]) => [k, String(v)]),
+          ),
         ).toString()}`,
       ),
     summary: (params?: { from?: string; to?: string; register?: 'reception' | 'inpatient' }) =>
@@ -3478,6 +3586,20 @@ export class ClaryApiClient {
         }>
       >(
         `/api/v1/analytics/service-detail?${new URLSearchParams(params as Record<string, string>).toString()}`,
+      ),
+    /** Excel/PDF hisobot: davrdagi barcha xizmatlar */
+    servicesReport: (params?: { preset?: string; from?: string; to?: string }) =>
+      this.get<AnalyticsServicesReport>(
+        `/api/v1/analytics/report/services?${new URLSearchParams(params as Record<string, string>).toString()}`,
+      ),
+    /** Excel/PDF hisobot: shifokorlar + xizmatlari; doctor_id — bitta shifokor cheklari bilan */
+    doctorReport: (params?: { preset?: string; from?: string; to?: string; doctor_id?: string }) =>
+      this.get<AnalyticsDoctorReport>(
+        `/api/v1/analytics/report/doctors?${new URLSearchParams(
+          Object.fromEntries(
+            Object.entries(params ?? {}).filter(([, v]) => v !== undefined && v !== ''),
+          ) as Record<string, string>,
+        ).toString()}`,
       ),
     newPatientsTrend: () =>
       this.get<Array<{ day: string; count: number }>>('/api/v1/analytics/new-patients-trend'),

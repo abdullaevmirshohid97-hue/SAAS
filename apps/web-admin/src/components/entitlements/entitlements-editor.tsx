@@ -221,7 +221,7 @@ export function EntitlementsEditor(props: EntitlementsEditorProps) {
             api={api}
             mode={props.mode}
             path={['journal', 'allow_export']}
-            label="Eksport (CSV / Excel)"
+            label="Eksport (Excel / PDF hisobot)"
             description="Jurnal va hisobotlarni faylga yuklab olish"
             defaultValue
           />
@@ -260,7 +260,7 @@ export function EntitlementsEditor(props: EntitlementsEditorProps) {
             api={api}
             mode={props.mode}
             path={['journal', 'allow_export']}
-            label="Eksport (CSV)"
+            label="Eksport (Excel / PDF)"
             description="Jurnalni faylga yuklab olish"
             defaultValue
           />

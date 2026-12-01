@@ -5,9 +5,14 @@ import { ArrowLeft, Stethoscope } from 'lucide-react';
 import { Button, Card, CardContent } from '@clary/ui-web';
 
 import { api } from '@/lib/api';
+import type { ReportFormat } from '@/lib/reports/model';
 import { PresetBar, rangeParamsFor, type Preset } from '@/components/analytics/preset-bar';
+import { ReportMenu, useReportMeta } from '@/components/reports/report-menu';
 
 const fmt = (n: number) => Number(n ?? 0).toLocaleString('uz-UZ');
+
+const loadReports = () =>
+  Promise.all([import('@/lib/reports/analytics-reports'), import('@/lib/reports')]);
 
 export function AnalyticsDoctorsPage() {
   const navigate = useNavigate();
@@ -35,6 +40,22 @@ export function AnalyticsDoctorsPage() {
     queryFn: () => api.analytics.allDoctors(rangeParams),
   });
 
+  // Excel/PDF: barcha shifokorlar (har biri xizmatlari bilan) yoki bitta shifokor
+  // (xizmatlari + cheklari: kim, qachon, nima, qancha).
+  const meta = useReportMeta();
+  const exportAll = async (f: ReportFormat) => {
+    const report = await api.analytics.doctorReport(rangeParams);
+    const [{ buildDoctorsReport }, { downloadReport }] = await loadReports();
+    await downloadReport(buildDoctorsReport(report, meta), f);
+    return `${f === 'xlsx' ? 'Excel' : 'PDF'} tayyor · ${report.doctors.length} ta shifokor`;
+  };
+  const exportOne = (doctorId: string) => async (f: ReportFormat) => {
+    const report = await api.analytics.doctorReport({ ...rangeParams, doctor_id: doctorId });
+    const [{ buildDoctorReport }, { downloadReport }] = await loadReports();
+    await downloadReport(buildDoctorReport(report, meta), f);
+    return `${f === 'xlsx' ? 'Excel' : 'PDF'} tayyor · ${report.visits?.length ?? 0} ta chek`;
+  };
+
   const rows = data ?? [];
   const totalRevenue = rows.reduce((s, r) => s + r.revenue_uzs, 0);
   const totalCommission = rows.reduce((s, r) => s + r.commission_uzs, 0);
@@ -60,23 +81,35 @@ export function AnalyticsDoctorsPage() {
             </h1>
           </div>
         </div>
-        <PresetBar
-          value={preset}
-          onChange={(p) => {
-            setPreset(p);
-            syncUrl(p, customFrom, customTo);
-          }}
-          customFrom={customFrom}
-          customTo={customTo}
-          onFromChange={(v) => {
-            setCustomFrom(v);
-            syncUrl(preset, v, customTo);
-          }}
-          onToChange={(v) => {
-            setCustomTo(v);
-            syncUrl(preset, customFrom, v);
-          }}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <PresetBar
+            value={preset}
+            onChange={(p) => {
+              setPreset(p);
+              syncUrl(p, customFrom, customTo);
+            }}
+            customFrom={customFrom}
+            customTo={customTo}
+            onFromChange={(v) => {
+              setCustomFrom(v);
+              syncUrl(preset, v, customTo);
+            }}
+            onToChange={(v) => {
+              setCustomTo(v);
+              syncUrl(preset, customFrom, v);
+            }}
+          />
+          <ReportMenu
+            label="Hisobot"
+            actions={[
+              {
+                label: 'Shifokorlar hisoboti',
+                hint: 'Har bir shifokor — qaysi xizmat, necha marta, qancha',
+                run: exportAll,
+              },
+            ]}
+          />
+        </div>
       </div>
 
       <Card>
@@ -96,6 +129,7 @@ export function AnalyticsDoctorsPage() {
                     <th className="px-4 py-2.5 text-right font-medium">Tushum (klinikaga)</th>
                     <th className="px-4 py-2.5 text-right font-medium">Komissiya (shifokorga)</th>
                     <th className="px-4 py-2.5 text-right font-medium">Ulush</th>
+                    <th className="w-px px-2 py-2.5" />
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -124,6 +158,20 @@ export function AnalyticsDoctorsPage() {
                           : '0.0'}
                         %
                       </td>
+                      <td className="px-2 py-1.5 text-right">
+                        <ReportMenu
+                          label="Hisobot"
+                          variant="ghost"
+                          title={`${r.doctor_name} — xizmatlar va cheklar`}
+                          actions={[
+                            {
+                              label: r.doctor_name,
+                              hint: 'Xizmatlari va cheklari (bemor, sana, summa)',
+                              run: exportOne(r.doctor_id),
+                            },
+                          ]}
+                        />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -139,6 +187,7 @@ export function AnalyticsDoctorsPage() {
                       {fmt(totalCommission)}
                     </td>
                     <td className="px-4 py-2.5" />
+                    <td />
                   </tr>
                 </tfoot>
               </table>

@@ -5,7 +5,9 @@ import { ArrowLeft, ChevronDown, ChevronRight, PieChart as PieIcon } from 'lucid
 import { Button, Card, CardContent } from '@clary/ui-web';
 
 import { api } from '@/lib/api';
+import type { ReportFormat } from '@/lib/reports/model';
 import { PresetBar, rangeParamsFor, type Preset } from '@/components/analytics/preset-bar';
+import { ReportMenu, useReportMeta } from '@/components/reports/report-menu';
 
 const fmt = (n: number) => Number(n ?? 0).toLocaleString('uz-UZ');
 
@@ -42,6 +44,19 @@ export function AnalyticsServicesPage() {
     queryFn: () => api.analytics.serviceDetail(rangeParams),
   });
 
+  // Excel/PDF: davrdagi BARCHA xizmatlar (sahifadagi top-20 emas) — soni, summa,
+  // o'rtacha narx, (ruxsat bo'lsa) tannarx/foyda, shifokorlar, kunlik dinamika.
+  const meta = useReportMeta();
+  const exportServices = async (f: ReportFormat) => {
+    const report = await api.analytics.servicesReport(rangeParams);
+    const [{ buildServicesReport }, { downloadReport }] = await Promise.all([
+      import('@/lib/reports/analytics-reports'),
+      import('@/lib/reports'),
+    ]);
+    await downloadReport(buildServicesReport(report, meta), f);
+    return `${f === 'xlsx' ? 'Excel' : 'PDF'} tayyor · ${report.services.length} ta xizmat`;
+  };
+
   const rows = (data ?? []) as ServiceRow[];
   const totalRev = rows.reduce((s, r) => s + r.revenue, 0) || 1;
   const totalCount = rows.reduce((s, r) => s + r.count, 0);
@@ -64,23 +79,35 @@ export function AnalyticsServicesPage() {
             <h1 className="text-2xl font-semibold tracking-tight">Top xizmatlar — to'liq tahlil</h1>
           </div>
         </div>
-        <PresetBar
-          value={preset}
-          onChange={(p) => {
-            setPreset(p);
-            syncUrl(p, customFrom, customTo);
-          }}
-          customFrom={customFrom}
-          customTo={customTo}
-          onFromChange={(v) => {
-            setCustomFrom(v);
-            syncUrl(preset, v, customTo);
-          }}
-          onToChange={(v) => {
-            setCustomTo(v);
-            syncUrl(preset, customFrom, v);
-          }}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <PresetBar
+            value={preset}
+            onChange={(p) => {
+              setPreset(p);
+              syncUrl(p, customFrom, customTo);
+            }}
+            customFrom={customFrom}
+            customTo={customTo}
+            onFromChange={(v) => {
+              setCustomFrom(v);
+              syncUrl(preset, v, customTo);
+            }}
+            onToChange={(v) => {
+              setCustomTo(v);
+              syncUrl(preset, customFrom, v);
+            }}
+          />
+          <ReportMenu
+            label="Hisobot"
+            actions={[
+              {
+                label: 'Xizmatlar hisoboti',
+                hint: 'Barcha xizmatlar: soni, summa, shifokorlar, kunlik',
+                run: exportServices,
+              },
+            ]}
+          />
+        </div>
       </div>
 
       <Card>

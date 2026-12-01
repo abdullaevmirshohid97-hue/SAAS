@@ -5,7 +5,6 @@ import { ArrowRight } from 'lucide-react';
 import {
   BadgePercent,
   CalendarDays,
-  Download,
   Hammer,
   HandCoins,
   PieChart as PieIcon,
@@ -28,9 +27,14 @@ import {
 } from '@clary/ui-web';
 
 import { api } from '@/lib/api';
+import type { ReportFormat } from '@/lib/reports/model';
 import { PresetBar, rangeParamsFor, type Preset } from '@/components/analytics/preset-bar';
+import { ReportMenu, useReportMeta } from '@/components/reports/report-menu';
 
 const fmt = (n: number) => Number(n ?? 0).toLocaleString('uz-UZ');
+
+const loadReports = () =>
+  Promise.all([import('@/lib/reports/analytics-reports'), import('@/lib/reports')] as const);
 
 export function AnalyticsPage() {
   const navigate = useNavigate();
@@ -66,6 +70,48 @@ export function AnalyticsPage() {
 
   const totals = overview.data?.totals;
 
+  // Excel/PDF hisobotlar (ilgari xom CSV: inglizcha kalitlar, formatsiz raqamlar)
+  const meta = useReportMeta();
+  const done = (f: ReportFormat, what: string) =>
+    `${f === 'xlsx' ? 'Excel' : 'PDF'} tayyor · ${what}`;
+  const exportOverview = async (f: ReportFormat) => {
+    const [o, d, s, mods] = await Promise.all([
+      api.analytics.overview(rangeParams),
+      api.analytics.doctors(rangeParams),
+      api.analytics.topServices(rangeParams),
+      loadReports(),
+    ]);
+    const today = new Date().toISOString().slice(0, 10);
+    const doc = mods[0].buildOverviewReport(
+      {
+        range: o.range ?? { from: customFrom || today, to: customTo || today },
+        totals: o.totals as unknown as Record<string, number | undefined>,
+        daily: o.daily,
+        doctors: d,
+        services: s,
+      },
+      meta,
+    );
+    await mods[1].downloadReport(doc, f);
+    return done(f, 'umumiy hisobot');
+  };
+  const exportServices = async (f: ReportFormat) => {
+    const [report, mods] = await Promise.all([
+      api.analytics.servicesReport(rangeParams),
+      loadReports(),
+    ]);
+    await mods[1].downloadReport(mods[0].buildServicesReport(report, meta), f);
+    return done(f, `${report.services.length} ta xizmat`);
+  };
+  const exportDoctors = async (f: ReportFormat) => {
+    const [report, mods] = await Promise.all([
+      api.analytics.doctorReport(rangeParams),
+      loadReports(),
+    ]);
+    await mods[1].downloadReport(mods[0].buildDoctorsReport(report, meta), f);
+    return done(f, `${report.doctors.length} ta shifokor`);
+  };
+
   return (
     <div className="space-y-5">
       <div className="from-primary/5 via-background to-info/5 relative overflow-hidden rounded-2xl border bg-gradient-to-br p-5">
@@ -89,22 +135,26 @@ export function AnalyticsPage() {
               onFromChange={setCustomFrom}
               onToChange={setCustomTo}
             />
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                exportAnalyticsCsv(
-                  overview.data,
-                  doctors.data,
-                  topServices.data,
-                  preset === 'custom' && customFrom && customTo
-                    ? `${customFrom}–${customTo}`
-                    : preset,
-                )
-              }
-            >
-              <Download className="mr-1.5 h-4 w-4" /> Export
-            </Button>
+            <ReportMenu
+              label="Hisobot"
+              actions={[
+                {
+                  label: 'Umumiy hisobot',
+                  hint: "Ko'rsatkichlar, kunlik dinamika, shifokorlar, top xizmatlar",
+                  run: exportOverview,
+                },
+                {
+                  label: "Xizmatlar bo'yicha",
+                  hint: 'Barcha xizmatlar: soni, summa, shifokorlar',
+                  run: exportServices,
+                },
+                {
+                  label: "Shifokorlar bo'yicha",
+                  hint: 'Har bir shifokor xizmatlari va ulushi',
+                  run: exportDoctors,
+                },
+              ]}
+            />
             <Button variant="outline" size="sm" onClick={() => navigate('/analytics/builder')}>
               <Hammer className="mr-1.5 h-4 w-4" /> Hisobot quruvchi
             </Button>
@@ -299,56 +349,6 @@ function TrendChart({
       ]}
     />
   );
-}
-
-function exportAnalyticsCsv(
-  overview:
-    | {
-        totals: Record<string, number>;
-        daily: Array<{ day: string; revenue: number; expenses: number; pharmacy: number }>;
-      }
-    | undefined,
-  doctors:
-    | Array<{ doctor_name: string; visits: number; patients: number; revenue: number }>
-    | undefined,
-  topServices: Array<{ service_name: string; count: number; revenue: number }> | undefined,
-  periodLabel: string,
-) {
-  if (!overview) return;
-  const rows: string[][] = [
-    [`Analitika eksporti — ${periodLabel}`],
-    [],
-    ["Umumiy ko'rsatkichlar"],
-    ...Object.entries(overview.totals ?? {}).map(([k, v]) => [k, String(v)]),
-    [],
-    ['Kunlik dinamika'],
-    ['Sana', 'Tushum', 'Rasxot', 'Dorixona'],
-    ...(overview.daily ?? []).map((d) => [
-      d.day,
-      String(d.revenue),
-      String(d.expenses),
-      String(d.pharmacy),
-    ]),
-  ];
-  if (doctors?.length) {
-    rows.push([], ['Shifokorlar'], ['Ism', 'Qabullar', 'Bemorlar', 'Tushum']);
-    for (const d of doctors)
-      rows.push([d.doctor_name, String(d.visits), String(d.patients), String(d.revenue)]);
-  }
-  if (topServices?.length) {
-    rows.push([], ['Top xizmatlar'], ['Xizmat', 'Soni', 'Tushum']);
-    for (const s of topServices) rows.push([s.service_name, String(s.count), String(s.revenue)]);
-  }
-  const csv = rows
-    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
-    .join('\n');
-  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `analitika-${periodLabel.replace(/[^\w-]/g, '_')}-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 function DoctorTable({

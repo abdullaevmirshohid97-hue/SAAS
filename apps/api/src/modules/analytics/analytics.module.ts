@@ -39,6 +39,37 @@ import { QUERY_DIMENSIONS, QUERY_GRAINS } from './semantic';
 
 type DailyRow = { day: string; revenue: number; expenses: number; pharmacy: number };
 
+/** analytics_services ichida ham 200 chegarasi bor (LEAST(p_limit, 200)). */
+const SERVICES_REPORT_LIMIT = 200;
+/** Shifokor hisoboti: davrdagi cheklar sahifalab o'qiladi; bundan oshsa truncated. */
+const DOCTOR_REPORT_MAX_TX = 60_000;
+
+type ReportTx = {
+  id: string;
+  created_at: string;
+  doctor_id: string | null;
+  patient: { full_name: string | null } | null;
+  appointment: { doctor_id: string | null } | null;
+  items: Array<{
+    service_id: string | null;
+    lab_test_id: string | null;
+    diagnostic_type_id: string | null;
+    medication_id: string | null;
+    service_name_snapshot: string | null;
+    quantity: number | null;
+    final_amount_uzs: number | null;
+  }> | null;
+};
+type DoctorServiceRow = { service_name: string; count: number; revenue_uzs: number };
+type DoctorVisitRow = {
+  at: string;
+  patient_name: string | null;
+  services: Array<{ name: string; quantity: number; amount_uzs: number }>;
+  amount_uzs: number;
+};
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export type DebtFlows = {
   given_uzs: number;
   given_count: number;
@@ -339,6 +370,131 @@ export class AnalyticsService {
         margin_pct: revenue > 0 ? Math.round(((revenue - cost) / revenue) * 100) : 0,
       };
     });
+  }
+
+  /**
+   * Hisobot (Excel/PDF): davrdagi BARCHA xizmatlar — top-20 emas. Raqamlar
+   * "Xizmatlar" sahifasi bilan bir manbadan (analytics_services). Tannarx
+   * himoyalangan maydon nomi bilan (cost_uzs) — ruxsati yo'q rolga null boradi,
+   * shuning uchun foyda serverda hisoblanmaydi (tannarx unda ochilib qolardi).
+   */
+  async servicesReport(clinicId: string, from: string, to: string) {
+    const rows = await this.serviceRows(clinicId, from, to, SERVICES_REPORT_LIMIT);
+    return {
+      range: { from, to },
+      truncated: rows.length >= SERVICES_REPORT_LIMIT,
+      services: rows.map((s) => ({
+        service_id: s.service_key,
+        service_name: s.service_name,
+        count: Number(s.qty),
+        revenue_uzs: Number(s.revenue_uzs),
+        cost_uzs: Number(s.cost_uzs),
+        doctors: (s.doctors ?? []).map((d) => ({ name: d.name, times: Number(d.times) })),
+        daily: (s.daily ?? []).map((d) => ({
+          day: d.day,
+          count: Number(d.count),
+          revenue: Number(d.revenue),
+        })),
+      })),
+    };
+  }
+
+  /**
+   * Hisobot: shifokorlar (raqamlar analytics_doctors bilan bir xil) + har biri
+   * bo'yicha qaysi xizmatlar, necha marta, qancha. `doctorId` berilsa — faqat
+   * shu shifokor va uning cheklari ro'yxati (kim, qachon, nima, qancha).
+   * Ta'rif analytics_doctors bilan bir xil: bekor qilinmagan to'lov cheki
+   * (manfiy emas), shifokor = chekdagi, bo'lmasa qabul shifokori, chekdagi
+   * xizmatlar jami > 0 — shunda xizmatlar yig'indisi shifokor tushumiga teng.
+   */
+  async doctorReport(clinicId: string, from: string, to: string, doctorId?: string) {
+    const { startIso, endIso } = tashkentBounds(from, to);
+    const [docs, txs] = await Promise.all([
+      this.doctorRows(clinicId, from, to),
+      fetchAllRows<ReportTx>(
+        (a, b) =>
+          this.db()
+            .from('transactions')
+            .select(
+              'id, created_at, doctor_id, patient:patients(full_name), ' +
+                'appointment:appointments(doctor_id), ' +
+                'items:transaction_items(service_id, lab_test_id, diagnostic_type_id, ' +
+                'medication_id, service_name_snapshot, quantity, final_amount_uzs)',
+            )
+            .eq('clinic_id', clinicId)
+            .eq('is_void', false)
+            .eq('kind', 'payment')
+            .gte('amount_uzs', 0)
+            .gte('created_at', startIso)
+            .lt('created_at', endIso)
+            .order('created_at')
+            .order('id')
+            .range(a, b),
+        1000,
+        DOCTOR_REPORT_MAX_TX,
+      ),
+    ]);
+
+    const byDoctor = new Map<string, Map<string, DoctorServiceRow>>();
+    const visits: DoctorVisitRow[] = [];
+    for (const t of txs) {
+      const doc = t.doctor_id ?? t.appointment?.doctor_id ?? null;
+      const items = t.items ?? [];
+      const sum = items.reduce((s, i) => s + Number(i.final_amount_uzs ?? 0), 0);
+      if (!doc || sum <= 0) continue;
+      let services = byDoctor.get(doc);
+      if (!services) byDoctor.set(doc, (services = new Map()));
+      for (const i of items) {
+        const name = i.service_name_snapshot ?? '—';
+        // Kalit analytics_services bilan bir xil (nomi o'zgargan xizmat bitta qator)
+        const key =
+          i.service_id ?? i.lab_test_id ?? i.diagnostic_type_id ?? i.medication_id ?? name;
+        const cur = services.get(key) ?? { service_name: name, count: 0, revenue_uzs: 0 };
+        cur.count += Math.max(Number(i.quantity ?? 1), 1);
+        cur.revenue_uzs += Number(i.final_amount_uzs ?? 0);
+        services.set(key, cur);
+      }
+      if (doctorId && doc === doctorId) {
+        visits.push({
+          at: t.created_at,
+          patient_name: t.patient?.full_name ?? null,
+          services: items.map((i) => ({
+            name: i.service_name_snapshot ?? '—',
+            quantity: Math.max(Number(i.quantity ?? 1), 1),
+            amount_uzs: Number(i.final_amount_uzs ?? 0),
+          })),
+          amount_uzs: sum,
+        });
+      }
+    }
+
+    const doctors = docs
+      .filter((r) =>
+        doctorId
+          ? r.doctor_id === doctorId
+          : r.is_active ||
+            Number(r.visits) > 0 ||
+            Number(r.revenue_uzs) > 0 ||
+            Number(r.commission_uzs) > 0,
+      )
+      .map((r) => ({
+        doctor_id: r.doctor_id,
+        doctor_name: r.doctor_name,
+        visits: Number(r.visits),
+        patients: Number(r.patients),
+        revenue_uzs: Number(r.revenue_uzs),
+        commission_uzs: Number(r.commission_uzs),
+        services: [...(byDoctor.get(r.doctor_id)?.values() ?? [])].sort(
+          (a, b) => b.revenue_uzs - a.revenue_uzs || b.count - a.count,
+        ),
+      }));
+
+    return {
+      range: { from, to },
+      truncated: txs.length >= DOCTOR_REPORT_MAX_TX,
+      doctors,
+      ...(doctorId ? { visits } : {}),
+    };
   }
 
   async serviceDetail(clinicId: string, from: string, to: string) {
@@ -721,6 +877,27 @@ class AnalyticsController {
   serviceDetail(@CurrentUser() u: { clinicId: string | null }, @Query() q: RangeQuery) {
     const { from, to } = this.range(q);
     return this.svc.serviceDetail(this.clinic(u), from, to);
+  }
+
+  // Excel/PDF hisobotlar — sahifadagi top-20 emas, davrdagi hammasi.
+  @Get('report/services')
+  @RequirePerm(CLINIC_MONEY)
+  servicesReport(@CurrentUser() u: { clinicId: string | null }, @Query() q: RangeQuery) {
+    const { from, to } = this.range(q);
+    return this.svc.servicesReport(this.clinic(u), from, to);
+  }
+
+  @Get('report/doctors')
+  @RequirePerm(CLINIC_MONEY)
+  doctorReport(
+    @CurrentUser() u: { clinicId: string | null },
+    @Query() q: RangeQuery & { doctor_id?: string },
+  ) {
+    if (q.doctor_id && !UUID_RE.test(q.doctor_id)) {
+      throw new BadRequestException("doctor_id noto'g'ri");
+    }
+    const { from, to } = this.range(q);
+    return this.svc.doctorReport(this.clinic(u), from, to, q.doctor_id || undefined);
   }
 
   @Get('inpatient-share')

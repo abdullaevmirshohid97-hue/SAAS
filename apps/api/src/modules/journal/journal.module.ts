@@ -114,6 +114,38 @@ const FeedQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(500).default(200),
 });
 
+// Eksport (Excel/PDF) — jurnal filtrlari + holat filtri, lekin 500 ta emas,
+// davrdagi BARCHA mos yozuvlar (EXPORT_MAX_ROWS gacha).
+const ExportQuerySchema = FeedQuerySchema.omit({ limit: true }).extend({
+  status: z.enum(['all', 'pending', 'paid', 'debt']).default('all'),
+});
+
+/** Bitta manbadan eksportda olinadigan eng ko'p qator (bundan oshsa truncated). */
+export const EXPORT_MAX_ROWS = 20_000;
+
+/**
+ * Eksport rejimi "byudjeti": har manba sahifalab `rows` tagacha o'qiladi.
+ * Chegara urilsa `truncated` — foydalanuvchiga "davrni toraytiring" deyiladi
+ * (ma'lumot JIMGINA kesilmasin).
+ */
+type FeedCaps = { rows: number; truncated: boolean };
+
+type PgResult = { data: unknown; error: { message: string } | null };
+type Pageable = {
+  limit(n: number): PromiseLike<PgResult>;
+  range(from: number, to: number): PromiseLike<PgResult>;
+};
+
+/** Jurnal holat filtri — veb jadval bilan bir xil qoida. */
+export function matchJournalStatus(
+  s: FeedEntry['status'],
+  f: 'all' | 'pending' | 'paid' | 'debt',
+): boolean {
+  if (f === 'all') return true;
+  if (f === 'pending') return s === 'pending' || s === 'partial';
+  return s === f;
+}
+
 // -----------------------------------------------------------------------------
 // Types
 // -----------------------------------------------------------------------------
@@ -164,14 +196,24 @@ async function inChunks<T = unknown>(
   ids: string[],
   run: (chunk: string[]) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
   size = 200,
+  parallel = 4,
 ): Promise<T[]> {
-  const out: T[] = [];
-  for (let i = 0; i < ids.length; i += size) {
-    const { data, error } = await run(ids.slice(i, i + size));
-    if (error) console.warn('[journal] lookup xato:', error.message);
-    out.push(...((data ?? []) as T[]));
-  }
-  return out;
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) chunks.push(ids.slice(i, i + size));
+  // Bir vaqtda bir nechta bo'lak (eksportda yuzlab bo'lak bo'lishi mumkin —
+  // ketma-ket so'rash o'nlab soniya olardi). Tartib saqlanadi.
+  const results: T[][] = new Array<T[]>(chunks.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < chunks.length) {
+      const idx = next++;
+      const { data, error } = await run(chunks[idx]!);
+      if (error) console.warn('[journal] lookup xato:', error.message);
+      results[idx] = (data ?? []) as T[];
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(parallel, chunks.length) }, worker));
+  return results.flat();
 }
 
 /** Jurnal qidiruvi: hamma so'z topilsin (tartibsiz), yoki telefon/summa raqami mos kelsin. */
@@ -246,6 +288,28 @@ export class JournalService {
    * inpatient_stays, appointments and expenses into one chronological list.
    */
   async feed(clinicId: string, params: z.infer<typeof FeedQuerySchema>) {
+    const merged = await this.collect(clinicId, params);
+    return merged.slice(0, params.limit);
+  }
+
+  /**
+   * Eksport (Excel/PDF): jurnaldagi filtrlar bilan davrdagi BARCHA mos yozuvlar.
+   * Oddiy lentadan farqi — manbalar sahifalab to'liq o'qiladi (500/200 emas)
+   * va holat filtri ham serverda qo'llanadi.
+   */
+  async exportRows(clinicId: string, params: z.infer<typeof ExportQuerySchema>) {
+    const caps: FeedCaps = { rows: EXPORT_MAX_ROWS, truncated: false };
+    const all = await this.collect(clinicId, params, caps);
+    const items = all.filter((r) => matchJournalStatus(r.status, params.status));
+    return { items, truncated: caps.truncated, max_rows: EXPORT_MAX_ROWS };
+  }
+
+  /** Manbalarni yig'ish + qidiruv/summa/ko'rinish filtrlari (saralangan). */
+  private async collect(
+    clinicId: string,
+    params: Omit<z.infer<typeof FeedQuerySchema>, 'limit'>,
+    caps?: FeedCaps,
+  ): Promise<FeedEntry[]> {
     const admin = this.supabase.admin();
     const fromIso = params.from ?? new Date(Date.now() - 30 * 86_400_000).toISOString();
     const toIso = params.to ?? new Date().toISOString();
@@ -258,35 +322,37 @@ export class JournalService {
     // Tranzaksiyalar — register bo'yicha (reception/inpatient).
     if (wantAll || params.source === 'transactions') {
       // Qidiruv/summa filtri bo'lsa — davrdagi ko'proq yozuv ko'riladi (filtrdan oldin).
-      const cap = params.search?.trim() || params.amount ? 5000 : 500;
-      queries.push(this.fetchTransactions(clinicId, fromIso, toIso, params.include_void, reg, cap));
+      const cap = caps ? caps.rows : params.search?.trim() || params.amount ? 5000 : 500;
+      queries.push(
+        this.fetchTransactions(clinicId, fromIso, toIso, params.include_void, reg, cap, caps),
+      );
     }
     // Statsionar manbalari — FAQAT inpatient registrida.
     if (isInpatient && (wantAll || params.source === 'inpatient')) {
-      queries.push(this.fetchInpatient(clinicId, fromIso, toIso));
-      queries.push(this.fetchInpatientDischarges(clinicId, fromIso, toIso));
-      queries.push(this.fetchInpatientTransfers(clinicId, fromIso, toIso));
-      queries.push(this.fetchAssignments(clinicId, fromIso, toIso));
-      queries.push(this.fetchDoctorChanges(clinicId, fromIso, toIso));
-      queries.push(this.fetchMealPeriods(clinicId, fromIso, toIso));
+      queries.push(this.fetchInpatient(clinicId, fromIso, toIso, caps));
+      queries.push(this.fetchInpatientDischarges(clinicId, fromIso, toIso, caps));
+      queries.push(this.fetchInpatientTransfers(clinicId, fromIso, toIso, caps));
+      queries.push(this.fetchAssignments(clinicId, fromIso, toIso, caps));
+      queries.push(this.fetchDoctorChanges(clinicId, fromIso, toIso, caps));
+      queries.push(this.fetchMealPeriods(clinicId, fromIso, toIso, caps));
     }
     if (isInpatient && (wantAll || params.source === 'ledger' || params.source === 'inpatient')) {
-      queries.push(this.fetchLedger(clinicId, fromIso, toIso));
+      queries.push(this.fetchLedger(clinicId, fromIso, toIso, caps));
     }
     // Reception-ga xos manbalar — FAQAT reception registrida.
     if (!isInpatient && (wantAll || params.source === 'pharmacy')) {
-      queries.push(this.fetchPharmacy(clinicId, fromIso, toIso, params.include_void));
+      queries.push(this.fetchPharmacy(clinicId, fromIso, toIso, params.include_void, caps));
     }
     if (!isInpatient && (wantAll || params.source === 'appointments')) {
-      queries.push(this.fetchAppointments(clinicId, fromIso, toIso));
+      queries.push(this.fetchAppointments(clinicId, fromIso, toIso, caps));
     }
     if (!isInpatient && (wantAll || params.source === 'shifts')) {
-      queries.push(this.fetchShiftOpenings(clinicId, fromIso, toIso));
-      queries.push(this.fetchShiftClosings(clinicId, fromIso, toIso));
+      queries.push(this.fetchShiftOpenings(clinicId, fromIso, toIso, caps));
+      queries.push(this.fetchShiftClosings(clinicId, fromIso, toIso, caps));
     }
     // Rasxotlar — register bo'yicha.
     if (wantAll || params.source === 'expenses') {
-      queries.push(this.fetchExpenses(clinicId, fromIso, toIso, params.include_void, reg));
+      queries.push(this.fetchExpenses(clinicId, fromIso, toIso, params.include_void, reg, caps));
     }
 
     const buckets = await Promise.all(queries);
@@ -337,7 +403,29 @@ export class JournalService {
     }
 
     merged.sort((a, b) => (a.occurred_at < b.occurred_at ? 1 : -1));
-    return merged.slice(0, params.limit);
+    return merged;
+  }
+
+  /**
+   * Oddiy lentada — `normal` ta oxirgi yozuv (avvalgidek). Eksportda — sahifalab
+   * `caps.rows` tagacha; chegara urilsa caps.truncated. So'rov barqaror
+   * tartibda bo'lishi shart (sana + id), aks holda sahifalar orasida qator
+   * takrorlanadi/tushib qoladi. Xato bo'lsa manba bo'sh (lenta kabi), lekin log.
+   */
+  private async pageRows<T>(build: () => Pageable, normal: number, caps?: FeedCaps): Promise<T[]> {
+    try {
+      if (!caps) {
+        const { data, error } = await build().limit(normal);
+        if (error) console.warn('[journal] manba xato:', error.message);
+        return (data ?? []) as T[];
+      }
+      const rows = await fetchAllRows<T>((a, b) => build().range(a, b), 1000, caps.rows);
+      if (rows.length >= caps.rows) caps.truncated = true;
+      return rows;
+    } catch (e) {
+      console.warn('[journal] manba xato:', (e as Error).message);
+      return [];
+    }
   }
 
   // -----------------------------------------------------------------------------
@@ -684,6 +772,7 @@ export class JournalService {
     includeVoid: boolean,
     register: string = 'reception',
     cap = 500,
+    caps?: FeedCaps,
   ): Promise<FeedEntry[]> {
     const admin = this.supabase.admin();
     // So'rov har sahifada qaytadan quriladi (fetchAllRows .range bilan varaqlaydi).
@@ -713,6 +802,7 @@ export class JournalService {
       Math.min(cap, 1000),
       cap,
     );
+    if (caps && data.length >= cap) caps.truncated = true;
     const rows = data as unknown as Array<{
       id: string;
       created_at: string;
@@ -866,25 +956,29 @@ export class JournalService {
     from: string,
     to: string,
     includeVoid: boolean,
+    caps?: FeedCaps,
   ): Promise<FeedEntry[]> {
-    let q = this.supabase
-      .admin()
-      .from('pharmacy_sales')
-      .select(
-        'id, created_at, total_uzs, paid_uzs, debt_uzs, is_void, payment_method, ' +
-          'patient:patients(id, full_name, phone), ' +
-          'cashier:profiles!pharmacy_sales_cashier_id_fkey(full_name)',
-      )
-      .eq('clinic_id', clinicId)
-      // Qabulxona "Dori bilan"ga bog'langan savdolar ALOHIDA chiqmaydi —
-      // ular transaction qatoriga birlashtiriladi (fetchTransactions).
-      .is('reception_transaction_id', null)
-      .gte('created_at', from)
-      .lte('created_at', to);
-    if (!includeVoid) q = q.eq('is_void', false);
-    const { data } = await q.order('created_at', { ascending: false }).limit(500);
+    const build = () => {
+      let q = this.supabase
+        .admin()
+        .from('pharmacy_sales')
+        .select(
+          'id, created_at, total_uzs, paid_uzs, debt_uzs, is_void, payment_method, ' +
+            'patient:patients(id, full_name, phone), ' +
+            'cashier:profiles!pharmacy_sales_cashier_id_fkey(full_name)',
+        )
+        .eq('clinic_id', clinicId)
+        // Qabulxona "Dori bilan"ga bog'langan savdolar ALOHIDA chiqmaydi —
+        // ular transaction qatoriga birlashtiriladi (fetchTransactions).
+        .is('reception_transaction_id', null)
+        .gte('created_at', from)
+        .lte('created_at', to);
+      if (!includeVoid) q = q.eq('is_void', false);
+      return q.order('created_at', { ascending: false }).order('id', { ascending: false });
+    };
+    const data = await this.pageRows<unknown>(build, 500, caps);
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         created_at: string;
         total_uzs: number;
@@ -916,20 +1010,30 @@ export class JournalService {
     }));
   }
 
-  private async fetchInpatient(clinicId: string, from: string, to: string): Promise<FeedEntry[]> {
-    const { data } = await this.supabase
-      .admin()
-      .from('inpatient_stays')
-      .select(
-        'id, admitted_at, admission_reason, status, patient:patients(id, full_name, phone), doctor:profiles!inpatient_stays_attending_doctor_id_fkey(id, full_name)',
-      )
-      .eq('clinic_id', clinicId)
-      .gte('admitted_at', from)
-      .lte('admitted_at', to)
-      .order('admitted_at', { ascending: false })
-      .limit(200);
+  private async fetchInpatient(
+    clinicId: string,
+    from: string,
+    to: string,
+    caps?: FeedCaps,
+  ): Promise<FeedEntry[]> {
+    const data = await this.pageRows<unknown>(
+      () =>
+        this.supabase
+          .admin()
+          .from('inpatient_stays')
+          .select(
+            'id, admitted_at, admission_reason, status, patient:patients(id, full_name, phone), doctor:profiles!inpatient_stays_attending_doctor_id_fkey(id, full_name)',
+          )
+          .eq('clinic_id', clinicId)
+          .gte('admitted_at', from)
+          .lte('admitted_at', to)
+          .order('admitted_at', { ascending: false })
+          .order('id', { ascending: false }),
+      200,
+      caps,
+    );
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         admitted_at: string;
         admission_reason: string | null;
@@ -965,24 +1069,30 @@ export class JournalService {
     clinicId: string,
     from: string,
     to: string,
+    caps?: FeedCaps,
   ): Promise<FeedEntry[]> {
-    const { data } = await this.supabase
-      .admin()
-      .from('inpatient_stays')
-      .select(
-        `id, discharged_at, discharge_summary, discharge_reason,
+    const data = await this.pageRows<unknown>(
+      () =>
+        this.supabase
+          .admin()
+          .from('inpatient_stays')
+          .select(
+            `id, discharged_at, discharge_summary, discharge_reason,
          discharge_payment_method, outstanding_settled_uzs,
          discharged_with_debt, deceased_writeoff,
          patient:patients(id, full_name, phone),
          doctor:profiles!inpatient_stays_attending_doctor_id_fkey(id, full_name)`,
-      )
-      .eq('clinic_id', clinicId)
-      .eq('status', 'discharged')
-      .not('discharged_at', 'is', null)
-      .gte('discharged_at', from)
-      .lte('discharged_at', to)
-      .order('discharged_at', { ascending: false })
-      .limit(200);
+          )
+          .eq('clinic_id', clinicId)
+          .eq('status', 'discharged')
+          .not('discharged_at', 'is', null)
+          .gte('discharged_at', from)
+          .lte('discharged_at', to)
+          .order('discharged_at', { ascending: false })
+          .order('id', { ascending: false }),
+      200,
+      caps,
+    );
 
     const REASON_LABEL: Record<string, string> = {
       recovery: 'Tuzaldi',
@@ -995,7 +1105,7 @@ export class JournalService {
     };
 
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         discharged_at: string;
         discharge_summary: string | null;
@@ -1049,25 +1159,31 @@ export class JournalService {
     clinicId: string,
     from: string,
     to: string,
+    caps?: FeedCaps,
   ): Promise<FeedEntry[]> {
-    const { data } = await this.supabase
-      .admin()
-      .from('inpatient_transfers')
-      .select(
-        `id, stay_id, transferred_at, reason, from_bed_no, to_bed_no,
+    const data = await this.pageRows<unknown>(
+      () =>
+        this.supabase
+          .admin()
+          .from('inpatient_transfers')
+          .select(
+            `id, stay_id, transferred_at, reason, from_bed_no, to_bed_no,
          from_room:rooms!from_room_id(id, number, section),
          to_room:rooms!to_room_id(id, number, section),
          stay:inpatient_stays(id, patient:patients(id, full_name, phone),
                               doctor:profiles!inpatient_stays_attending_doctor_id_fkey(id, full_name))`,
-      )
-      .eq('clinic_id', clinicId)
-      .gte('transferred_at', from)
-      .lte('transferred_at', to)
-      .order('transferred_at', { ascending: false })
-      .limit(200);
+          )
+          .eq('clinic_id', clinicId)
+          .gte('transferred_at', from)
+          .lte('transferred_at', to)
+          .order('transferred_at', { ascending: false })
+          .order('id', { ascending: false }),
+      200,
+      caps,
+    );
 
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         stay_id: string;
         transferred_at: string;
@@ -1115,32 +1231,42 @@ export class JournalService {
    * tuzatish (adjustment) yozuvlari. deposit/refund bu yerga KIRMAYDI — ular
    * transactions'ga yoziladi va fetchTransactions ko'rsatadi (takror oldini olish).
    */
-  private async fetchLedger(clinicId: string, from: string, to: string): Promise<FeedEntry[]> {
+  private async fetchLedger(
+    clinicId: string,
+    from: string,
+    to: string,
+    caps?: FeedCaps,
+  ): Promise<FeedEntry[]> {
     // Statsionar ledger yozuvlari: charge (kunlik), adjustment (tuzatish),
     // deposit (qo'lda kiritilgan oldindan to'lov), refund (qarz qaytarish).
     // transaction_id IS NULL filtri — reception tranzaksiyalari
     // (transactions jadvaliga yozilgan) bu yerga kirmasin (takror oldini).
-    const { data } = await this.supabase
-      .admin()
-      .from('patient_ledger')
-      .select(
-        'id, entry_kind, amount_uzs, description, created_at, transaction_id, stay_id, ' +
-          'patient:patients(id, full_name, phone)',
-      )
-      .eq('clinic_id', clinicId)
-      .in('entry_kind', ['charge', 'adjustment', 'deposit', 'refund'])
-      .is('transaction_id', null)
-      // FAQAT statsionarga oid yozuvlar (stay_id bor). Reception tranzaksiyasini
-      // o'chirish/bekor qilishda yoziladigan kontr-adjustment (stay_id NULL,
-      // transaction_id NULL) shu yerga TUSHMASIN — aks holda "Qisman / Statsionar
-      // hisob" soxta dublikat bo'lib ko'rinadi.
-      .not('stay_id', 'is', null)
-      .gte('created_at', from)
-      .lte('created_at', to)
-      .order('created_at', { ascending: false })
-      .limit(300);
+    const data = await this.pageRows<unknown>(
+      () =>
+        this.supabase
+          .admin()
+          .from('patient_ledger')
+          .select(
+            'id, entry_kind, amount_uzs, description, created_at, transaction_id, stay_id, ' +
+              'patient:patients(id, full_name, phone)',
+          )
+          .eq('clinic_id', clinicId)
+          .in('entry_kind', ['charge', 'adjustment', 'deposit', 'refund'])
+          .is('transaction_id', null)
+          // FAQAT statsionarga oid yozuvlar (stay_id bor). Reception tranzaksiyasini
+          // o'chirish/bekor qilishda yoziladigan kontr-adjustment (stay_id NULL,
+          // transaction_id NULL) shu yerga TUSHMASIN — aks holda "Qisman / Statsionar
+          // hisob" soxta dublikat bo'lib ko'rinadi.
+          .not('stay_id', 'is', null)
+          .gte('created_at', from)
+          .lte('created_at', to)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false }),
+      300,
+      caps,
+    );
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         entry_kind: string;
         amount_uzs: number;
@@ -1182,22 +1308,32 @@ export class JournalService {
   // Statsionar xodim biriktirish/olib tashlash. stay_assignments jadval'ida
   // assigned_at qoladi — olib tashlash DELETE (soft delete yo'q). Demak feed
   // faqat biriktirish event'larini ko'rsatadi.
-  private async fetchAssignments(clinicId: string, from: string, to: string): Promise<FeedEntry[]> {
-    const { data } = await this.supabase
-      .admin()
-      .from('stay_assignments')
-      .select(
-        'id, assigned_at, role, ' +
-          'profile:profiles!stay_assignments_profile_id_fkey(full_name), ' +
-          'stay:inpatient_stays(patient:patients(id, full_name, phone))',
-      )
-      .eq('clinic_id', clinicId)
-      .gte('assigned_at', from)
-      .lte('assigned_at', to)
-      .order('assigned_at', { ascending: false })
-      .limit(200);
+  private async fetchAssignments(
+    clinicId: string,
+    from: string,
+    to: string,
+    caps?: FeedCaps,
+  ): Promise<FeedEntry[]> {
+    const data = await this.pageRows<unknown>(
+      () =>
+        this.supabase
+          .admin()
+          .from('stay_assignments')
+          .select(
+            'id, assigned_at, role, ' +
+              'profile:profiles!stay_assignments_profile_id_fkey(full_name), ' +
+              'stay:inpatient_stays(patient:patients(id, full_name, phone))',
+          )
+          .eq('clinic_id', clinicId)
+          .gte('assigned_at', from)
+          .lte('assigned_at', to)
+          .order('assigned_at', { ascending: false })
+          .order('id', { ascending: false }),
+      200,
+      caps,
+    );
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         assigned_at: string;
         role: string;
@@ -1234,24 +1370,30 @@ export class JournalService {
     clinicId: string,
     from: string,
     to: string,
+    caps?: FeedCaps,
   ): Promise<FeedEntry[]> {
-    const { data } = await this.supabase
-      .admin()
-      .from('inpatient_doctor_changes')
-      .select(
-        'id, changed_at, reason, ' +
-          'from_doctor:profiles!inpatient_doctor_changes_from_doctor_id_fkey(full_name), ' +
-          'to_doctor:profiles!inpatient_doctor_changes_to_doctor_id_fkey(full_name), ' +
-          'changed_by_profile:profiles!inpatient_doctor_changes_changed_by_fkey(full_name), ' +
-          'stay:inpatient_stays(patient:patients(id, full_name, phone))',
-      )
-      .eq('clinic_id', clinicId)
-      .gte('changed_at', from)
-      .lte('changed_at', to)
-      .order('changed_at', { ascending: false })
-      .limit(200);
+    const data = await this.pageRows<unknown>(
+      () =>
+        this.supabase
+          .admin()
+          .from('inpatient_doctor_changes')
+          .select(
+            'id, changed_at, reason, ' +
+              'from_doctor:profiles!inpatient_doctor_changes_from_doctor_id_fkey(full_name), ' +
+              'to_doctor:profiles!inpatient_doctor_changes_to_doctor_id_fkey(full_name), ' +
+              'changed_by_profile:profiles!inpatient_doctor_changes_changed_by_fkey(full_name), ' +
+              'stay:inpatient_stays(patient:patients(id, full_name, phone))',
+          )
+          .eq('clinic_id', clinicId)
+          .gte('changed_at', from)
+          .lte('changed_at', to)
+          .order('changed_at', { ascending: false })
+          .order('id', { ascending: false }),
+      200,
+      caps,
+    );
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         changed_at: string;
         reason: string | null;
@@ -1288,21 +1430,31 @@ export class JournalService {
 
   // Statsionar ovqat oraliqlari qo'shilishi.
   // inpatient_meal_periods'da clinic_id YO'Q — stay orqali filter qilamiz.
-  private async fetchMealPeriods(clinicId: string, from: string, to: string): Promise<FeedEntry[]> {
-    const { data } = await this.supabase
-      .admin()
-      .from('inpatient_meal_periods')
-      .select(
-        'id, created_at, from_date, to_date, daily_uzs, ' +
-          'stay:inpatient_stays!inner(clinic_id, patient:patients(id, full_name, phone))',
-      )
-      .eq('stay.clinic_id', clinicId)
-      .gte('created_at', from)
-      .lte('created_at', to)
-      .order('created_at', { ascending: false })
-      .limit(200);
+  private async fetchMealPeriods(
+    clinicId: string,
+    from: string,
+    to: string,
+    caps?: FeedCaps,
+  ): Promise<FeedEntry[]> {
+    const data = await this.pageRows<unknown>(
+      () =>
+        this.supabase
+          .admin()
+          .from('inpatient_meal_periods')
+          .select(
+            'id, created_at, from_date, to_date, daily_uzs, ' +
+              'stay:inpatient_stays!inner(clinic_id, patient:patients(id, full_name, phone))',
+          )
+          .eq('stay.clinic_id', clinicId)
+          .gte('created_at', from)
+          .lte('created_at', to)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false }),
+      200,
+      caps,
+    );
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         created_at: string;
         from_date: string;
@@ -1343,22 +1495,28 @@ export class JournalService {
     clinicId: string,
     from: string,
     to: string,
+    caps?: FeedCaps,
   ): Promise<FeedEntry[]> {
     const admin = this.supabase.admin();
-    const { data } = await admin
-      .from('appointments')
-      .select(
-        'id, scheduled_at, status, service_name_snapshot, service_price_snapshot, patient:patients(id, full_name, phone), doctor:profiles!appointments_doctor_id_fkey(full_name)',
-      )
-      .eq('clinic_id', clinicId)
-      .gte('scheduled_at', from)
-      .lte('scheduled_at', to)
-      // Bekor qilingan / kelmagan qabul pul emas — jurnalda "kutilmoqda" bo'lib
-      // osilib qolmasin (AI qabulxona va Telegram'da bemor o'zi bekor qila oladi).
-      .not('status', 'in', '(canceled,no_show)')
-      .order('scheduled_at', { ascending: false })
-      .limit(300);
-    const rows = (data ?? []) as unknown as Array<{
+    const data = await this.pageRows<unknown>(
+      () =>
+        admin
+          .from('appointments')
+          .select(
+            'id, scheduled_at, status, service_name_snapshot, service_price_snapshot, patient:patients(id, full_name, phone), doctor:profiles!appointments_doctor_id_fkey(full_name)',
+          )
+          .eq('clinic_id', clinicId)
+          .gte('scheduled_at', from)
+          .lte('scheduled_at', to)
+          // Bekor qilingan / kelmagan qabul pul emas — jurnalda "kutilmoqda" bo'lib
+          // osilib qolmasin (AI qabulxona va Telegram'da bemor o'zi bekor qila oladi).
+          .not('status', 'in', '(canceled,no_show)')
+          .order('scheduled_at', { ascending: false })
+          .order('id', { ascending: false }),
+      300,
+      caps,
+    );
+    const rows = data as unknown as Array<{
       id: string;
       scheduled_at: string;
       status: string;
@@ -1376,12 +1534,15 @@ export class JournalService {
     const apptIds = rows.map((r) => r.id);
     const paidApptIds = new Set<string>();
     if (apptIds.length > 0) {
-      const { data: txs } = await admin
-        .from('transactions')
-        .select('appointment_id')
-        .eq('clinic_id', clinicId)
-        .in('appointment_id', apptIds);
-      for (const t of (txs ?? []) as Array<{ appointment_id: string | null }>) {
+      // Bo'laklab — yuzlab UUID bitta URL'ga sig'maydi (uzun URL'da xato JIM yo'qolardi).
+      const txs = await inChunks<{ appointment_id: string | null }>(apptIds, (ids) =>
+        admin
+          .from('transactions')
+          .select('appointment_id')
+          .eq('clinic_id', clinicId)
+          .in('appointment_id', ids),
+      );
+      for (const t of txs) {
         if (t.appointment_id) paidApptIds.add(t.appointment_id);
       }
     }
@@ -1414,23 +1575,27 @@ export class JournalService {
     to: string,
     includeVoid: boolean,
     register: string = 'reception',
+    caps?: FeedCaps,
   ): Promise<FeedEntry[]> {
-    let q = this.supabase
-      .admin()
-      .from('expenses')
-      .select(
-        'id, expense_date, created_at, amount_uzs, payment_method, description, is_void, ' +
-          'category:expense_categories(name_i18n), ' +
-          'recorder:profiles!expenses_recorded_by_fkey(full_name)',
-      )
-      .eq('clinic_id', clinicId)
-      .eq('register', register)
-      .gte('expense_date', from.slice(0, 10))
-      .lte('expense_date', to.slice(0, 10));
-    if (!includeVoid) q = q.eq('is_void', false);
-    const { data } = await q.order('created_at', { ascending: false }).limit(300);
+    const build = () => {
+      let q = this.supabase
+        .admin()
+        .from('expenses')
+        .select(
+          'id, expense_date, created_at, amount_uzs, payment_method, description, is_void, ' +
+            'category:expense_categories(name_i18n), ' +
+            'recorder:profiles!expenses_recorded_by_fkey(full_name)',
+        )
+        .eq('clinic_id', clinicId)
+        .eq('register', register)
+        .gte('expense_date', from.slice(0, 10))
+        .lte('expense_date', to.slice(0, 10));
+      if (!includeVoid) q = q.eq('is_void', false);
+      return q.order('created_at', { ascending: false }).order('id', { ascending: false });
+    };
+    const data = await this.pageRows<unknown>(build, 300, caps);
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         expense_date: string;
         created_at: string;
@@ -1466,18 +1631,24 @@ export class JournalService {
     clinicId: string,
     from: string,
     to: string,
+    caps?: FeedCaps,
   ): Promise<FeedEntry[]> {
-    const { data } = await this.supabase
-      .admin()
-      .from('shifts')
-      .select('id, opened_at, opening_cash_uzs, operator:shift_operators(full_name)')
-      .eq('clinic_id', clinicId)
-      .gte('opened_at', from)
-      .lte('opened_at', to)
-      .order('opened_at', { ascending: false })
-      .limit(200);
+    const data = await this.pageRows<unknown>(
+      () =>
+        this.supabase
+          .admin()
+          .from('shifts')
+          .select('id, opened_at, opening_cash_uzs, operator:shift_operators(full_name)')
+          .eq('clinic_id', clinicId)
+          .gte('opened_at', from)
+          .lte('opened_at', to)
+          .order('opened_at', { ascending: false })
+          .order('id', { ascending: false }),
+      200,
+      caps,
+    );
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         opened_at: string;
         opening_cash_uzs: number | null;
@@ -1508,21 +1679,27 @@ export class JournalService {
     clinicId: string,
     from: string,
     to: string,
+    caps?: FeedCaps,
   ): Promise<FeedEntry[]> {
-    const { data } = await this.supabase
-      .admin()
-      .from('shifts')
-      .select(
-        'id, closed_at, opening_cash_uzs, actual_cash_uzs, cash_total_uzs, operator:shift_operators(full_name)',
-      )
-      .eq('clinic_id', clinicId)
-      .not('closed_at', 'is', null)
-      .gte('closed_at', from)
-      .lte('closed_at', to)
-      .order('closed_at', { ascending: false })
-      .limit(200);
+    const data = await this.pageRows<unknown>(
+      () =>
+        this.supabase
+          .admin()
+          .from('shifts')
+          .select(
+            'id, closed_at, opening_cash_uzs, actual_cash_uzs, cash_total_uzs, operator:shift_operators(full_name)',
+          )
+          .eq('clinic_id', clinicId)
+          .not('closed_at', 'is', null)
+          .gte('closed_at', from)
+          .lte('closed_at', to)
+          .order('closed_at', { ascending: false })
+          .order('id', { ascending: false }),
+      200,
+      caps,
+    );
     return (
-      (data ?? []) as unknown as Array<{
+      data as unknown as Array<{
         id: string;
         closed_at: string;
         opening_cash_uzs: number | null;
@@ -1580,6 +1757,41 @@ class JournalController {
     // Tarif: jurnal tarixi chuqurligi (history_days)
     params.from = await this.entitlements.clampHistoryFrom(u.clinicId, params.from);
     return this.svc.feed(u.clinicId, params);
+  }
+
+  /**
+   * Excel/PDF hisobot uchun: jurnaldagi filtrlar (davr, bo'lim, holat, qidiruv,
+   * summa) bo'yicha BARCHA yozuvlar. Tarifdagi eksport ruxsati serverda ham
+   * tekshiriladi (tugmani yashirish yetarli emas). Kim nimani eksport qilgani
+   * faoliyat jurnaliga yoziladi — bemor ism/telefonlari tashqariga chiqadi.
+   */
+  @Get('export')
+  @Audit({ action: 'journal.exported', resourceType: 'journal' })
+  async export(@CurrentUser() u: { clinicId: string | null }, @Query() q: Record<string, string>) {
+    if (!u.clinicId) throw new ForbiddenException();
+    const ent = await this.entitlements.get(u.clinicId);
+    if (ent && !ent.journal.allow_export) {
+      throw new ForbiddenException({
+        error: 'EXPORT_NOT_ALLOWED',
+        message: 'Jurnal eksporti tarifingizga kirmaydi. Tarifni yangilang.',
+      });
+    }
+    const params = ExportQuerySchema.parse(q);
+    params.from = await this.entitlements.clampHistoryFrom(u.clinicId, params.from);
+    const res = await this.svc.exportRows(u.clinicId, params);
+    return {
+      ...res,
+      audit: {
+        rows: res.items.length,
+        truncated: res.truncated,
+        from: params.from ?? null,
+        to: params.to ?? null,
+        source: params.source,
+        status: params.status,
+        search: params.search?.slice(0, 80) ?? null,
+        amount: params.amount ?? null,
+      },
+    };
   }
 
   // -------- Layout (clinic side) --------

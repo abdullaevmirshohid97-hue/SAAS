@@ -163,4 +163,138 @@ describe('AnalyticsService', () => {
     const svc = fake({ rpc: () => ({ data: null, error: { message: 'funksiya yo‘q' } }) });
     await expect(svc.heatmap('c', '2026-10-01', '2026-10-07')).rejects.toThrow('funksiya yo‘q');
   });
+
+  it('servicesReport: 200 tagacha so‘raladi, tannarx alohida maydon (foyda serverda yo‘q)', async () => {
+    let limit: unknown;
+    const svc = fake({
+      rpc: (_fn, args) => {
+        limit = args.p_limit;
+        return {
+          data: [
+            {
+              service_key: 's1',
+              service_name: 'УЗИ общий',
+              qty: '4',
+              revenue_uzs: '600000',
+              cost_uzs: '80000',
+              daily: [{ day: '2026-10-02', count: 4, revenue: 600000 }],
+              doctors: [{ name: 'Karimova', times: 4 }],
+            },
+          ],
+          error: null,
+        };
+      },
+    });
+    const r = await svc.servicesReport('c', '2026-10-01', '2026-10-07');
+    expect(limit).toBe(200);
+    expect(r.truncated).toBe(false);
+    expect(r.services[0]).toMatchObject({
+      service_id: 's1',
+      count: 4,
+      revenue_uzs: 600000,
+      cost_uzs: 80000,
+      doctors: [{ name: 'Karimova', times: 4 }],
+    });
+    expect(r.services[0]).not.toHaveProperty('profit');
+  });
+
+  it('doctorReport: xizmatlar yig‘indisi shifokor tushumiga teng, cheklar faqat tanlangan shifokorniki', async () => {
+    const docRows = [
+      {
+        doctor_id: 'd1',
+        doctor_name: 'Karimova',
+        visits: 2,
+        patients: 2,
+        revenue_uzs: 450,
+        commission_uzs: 45,
+        is_active: true,
+      },
+      {
+        doctor_id: 'd2',
+        doctor_name: 'Aliyev',
+        visits: 1,
+        patients: 1,
+        revenue_uzs: 100,
+        commission_uzs: 0,
+        is_active: true,
+      },
+    ];
+    const item = (name: string, amt: number, q = 1, id: string | null = name) => ({
+      service_id: id,
+      lab_test_id: null,
+      diagnostic_type_id: null,
+      medication_id: null,
+      service_name_snapshot: name,
+      quantity: q,
+      final_amount_uzs: amt,
+    });
+    const txs = [
+      // chekda shifokor yo'q — qabul shifokori olinadi
+      {
+        id: 't1',
+        created_at: '2026-10-02T05:00:00Z',
+        doctor_id: null,
+        patient: { full_name: 'Vali' },
+        appointment: { doctor_id: 'd1' },
+        items: [item('UZI', 200, 2), item('Konsultatsiya', 50)],
+      },
+      {
+        id: 't2',
+        created_at: '2026-10-03T05:00:00Z',
+        doctor_id: 'd1',
+        patient: { full_name: 'Gani' },
+        appointment: null,
+        items: [item('UZI', 200)],
+      },
+      {
+        id: 't3',
+        created_at: '2026-10-03T06:00:00Z',
+        doctor_id: 'd2',
+        patient: { full_name: 'Soli' },
+        appointment: null,
+        items: [item('EKG', 100)],
+      },
+      // xizmatsiz chek (qarz to'lash) va shifokorsiz chek — sanalmaydi
+      {
+        id: 't4',
+        created_at: '2026-10-03T07:00:00Z',
+        doctor_id: 'd1',
+        patient: null,
+        appointment: null,
+        items: [],
+      },
+      {
+        id: 't5',
+        created_at: '2026-10-03T08:00:00Z',
+        doctor_id: null,
+        patient: null,
+        appointment: null,
+        items: [item('UZI', 999)],
+      },
+    ];
+    const svc = fake({
+      rpc: () => ({ data: docRows, error: null }),
+      table: (name) => ({ data: name === 'transactions' ? txs : [], error: null }),
+    });
+
+    const all = await svc.doctorReport('c', '2026-10-01', '2026-10-07');
+    expect(all.visits).toBeUndefined();
+    const d1 = all.doctors.find((d) => d.doctor_id === 'd1')!;
+    expect(d1.services).toEqual([
+      { service_name: 'UZI', count: 3, revenue_uzs: 400 },
+      { service_name: 'Konsultatsiya', count: 1, revenue_uzs: 50 },
+    ]);
+    expect(d1.services.reduce((s, x) => s + x.revenue_uzs, 0)).toBe(d1.revenue_uzs);
+
+    const one = await svc.doctorReport('c', '2026-10-01', '2026-10-07', 'd2');
+    expect(one.doctors.map((d) => d.doctor_id)).toEqual(['d2']);
+    expect(one.visits).toEqual([
+      {
+        at: '2026-10-03T06:00:00Z',
+        patient_name: 'Soli',
+        services: [{ name: 'EKG', quantity: 1, amount_uzs: 100 }],
+        amount_uzs: 100,
+      },
+    ]);
+  });
 });

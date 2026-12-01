@@ -247,7 +247,7 @@ export function PlanMatrix({ initial }: { initial: PublicPlans | null }) {
               )}
               {row('Jurnalni tahrirlash', (p) => yes(p.journal.allow_edit))}
               {row("O'chirish / bekor qilish", (p) => yes(p.journal.allow_delete))}
-              {row('Eksport (CSV)', (p) => yes(p.journal.allow_export))}
+              {row('Eksport (Excel / PDF)', (p) => yes(p.journal.allow_export))}
               {row('Maxsus rollar', (p) => yes(p.roles.custom_roles))}
               {row('Windows ilovasi', (p) => yes(p.devices.clients.desktop !== false))}
               {row('Mobil ilova', (p) => yes(p.devices.clients.mobile !== false))}

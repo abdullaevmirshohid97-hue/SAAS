@@ -11,7 +11,6 @@ import {
   BedDouble,
   CalendarRange,
   Coins,
-  Download,
   Plus,
   Edit3,
   Eye,
@@ -57,6 +56,8 @@ import { toast } from 'sonner';
 import { domainLabel, domainObject, domainRoute } from '@clary/schemas';
 
 import { ProtectedValue } from '@/components/protected-value';
+import { ReportMenu, useReportMeta } from '@/components/reports/report-menu';
+import type { ReportFormat } from '@/lib/reports/model';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { useAuth } from '@/providers/auth-provider';
 import { api } from '@/lib/api';
@@ -226,6 +227,24 @@ const matchStatus = (s: FeedEntry['status'], f: StatusFilter): boolean => {
   if (f === 'debt') return s === 'debt';
   return true;
 };
+// Hisobot sarlavhasidagi filtr nomlari (Select'dagi yozuvlar bilan bir xil)
+const SOURCE_LABEL: Record<SourceFilter, string> = {
+  all: "Barcha bo'limlar",
+  transactions: 'Kassa',
+  pharmacy: 'Dorixona',
+  inpatient: 'Statsionar',
+  ledger: 'Statsionar hisob',
+  appointments: 'Qabulxona',
+  expenses: 'Rasxotlar',
+  shifts: 'Smenalar',
+};
+const STATUS_LABEL: Record<StatusFilter, string> = {
+  all: 'Barcha holatlar',
+  pending: 'Kutilmoqda',
+  paid: "To'langan",
+  debt: 'Qarz',
+};
+
 const StatusFilterSelect = ({
   value,
   onChange,
@@ -389,50 +408,47 @@ export function JournalPage() {
     setPinModal({ onSuccess: action });
   };
 
-  const exportCsv = () => {
-    if (!feed) return;
-    const rows = [
-      [
-        'Sana/Vaqt',
-        "Bo'lim",
-        'Bemor',
-        'Telefon',
-        'Kasallik/izoh',
-        'Xizmat turi',
-        'Shifokor',
-        'Kassir',
-        "To'lov usuli",
-        'Summa',
-        'Holat',
-        'Bekor qilingan',
-        'Izoh',
-      ],
-      ...feed.map((r) => [
-        fmtDateTime(r.occurred_at),
-        sourceMeta(r.source).label,
-        r.patient_name ?? '',
-        r.patient_phone ?? '',
-        r.diagnosis ?? r.description ?? '',
-        (r.items ?? []).map((i) => `${i.name} ×${i.quantity}`).join('; '),
-        r.doctor_name ?? '',
-        r.cashier_name ?? '',
-        r.payment_method ? methodLabel(r.payment_method) : '',
-        String(r.amount_uzs),
-        STATUS_META[r.status].label,
-        r.is_void ? 'Ha' : '',
-        r.note ?? '',
-      ]),
+  // Excel/PDF hisobot — ekrandagi filtrlar bilan (davr, bo'lim, holat, qidiruv,
+  // summa), lekin 300 ta emas: server davrdagi BARCHA mos yozuvlarni beradi.
+  const reportMeta = useReportMeta();
+  const exportJournal = async (format: ReportFormat) => {
+    const q = search.trim();
+    const res = await api.journal.exportRows({
+      from,
+      to,
+      source,
+      search: q || undefined,
+      amount: amountNum,
+      include_void: true,
+      status: statusFilter,
+    });
+    const filters = [
+      ...(source !== 'all' ? [{ label: "Bo'lim", value: SOURCE_LABEL[source] }] : []),
+      ...(statusFilter !== 'all' ? [{ label: 'Holat', value: STATUS_LABEL[statusFilter] }] : []),
+      ...(q ? [{ label: 'Qidiruv', value: `«${q}»` }] : []),
+      ...(amountNum ? [{ label: 'Summa', value: `${fmt(amountNum)} so'm` }] : []),
     ];
-    const csv = rows
-      .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
-      .join('\n');
-    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `journal-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const [{ buildJournalReport }, { downloadReport }] = await Promise.all([
+      import('@/lib/reports/journal-report'),
+      import('@/lib/reports'),
+    ]);
+    const doc = buildJournalReport({
+      entries: res.items,
+      truncated: res.truncated,
+      maxRows: res.max_rows,
+      clinic: reportMeta.clinic,
+      author: reportMeta.author,
+      from: new Date(from),
+      to: new Date(to),
+      filters,
+      search: q || undefined,
+      sourceLabel: (e) => sourceMeta(e.source).label,
+      methodLabel: (m) => methodLabel(m),
+      statusLabel: (s) => STATUS_META[s].label,
+    });
+    await downloadReport(doc, format);
+    const n = res.items.filter((r) => !r.is_void).length;
+    return `${format === 'xlsx' ? 'Excel' : 'PDF'} tayyor · ${n} ta yozuv${res.truncated ? ' (qisman — davrni qisqartiring)' : ''}`;
   };
 
   return (
@@ -450,11 +466,17 @@ export function JournalPage() {
             <RefreshCw className="mr-1.5 h-4 w-4" />
             Yangilash
           </Button>
-          {jPolicy.allow_export && (
-            <Button variant="outline" size="sm" onClick={exportCsv}>
-              <Download className="mr-1.5 h-4 w-4" />
-              CSV
-            </Button>
+          {jPolicy.allow_export && view === 'finance' && (
+            <ReportMenu
+              title="Filtrlangan ma'lumotni Excel yoki PDF hisobot qilib yuklab olish"
+              actions={[
+                {
+                  label: 'Jurnal hisoboti',
+                  hint: "Joriy filtrlar bo'yicha barcha yozuvlar",
+                  run: exportJournal,
+                },
+              ]}
+            />
           )}
           {jPolicy.history_days != null && (
             <span className="text-muted-foreground text-xs">
