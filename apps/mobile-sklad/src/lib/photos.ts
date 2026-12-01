@@ -67,19 +67,19 @@ export async function deleteFiles(...uris: Array<string | undefined | null>) {
 }
 
 // --- Kamera ekrani bilan aloqa (router orqali natija qaytarish) ----------------------
-type Waiter = { resolve: (shots: Shot[]) => void; max: number; title: string };
+type Waiter = { resolve: (shots: Shot[]) => void; max: number; title: string; hint?: string };
 let waiter: Waiter | null = null;
 
 /** Kamera ekranini ochishdan OLDIN chaqiriladi; ekran yopilganda natija keladi. */
-export function awaitCameraShots(max: number, title: string): Promise<Shot[]> {
+export function awaitCameraShots(max: number, title: string, hint?: string): Promise<Shot[]> {
   waiter?.resolve([]);
   return new Promise((resolve) => {
-    waiter = { resolve, max, title };
+    waiter = { resolve, max, title, hint };
   });
 }
 
-export function cameraRequest(): { max: number; title: string } {
-  return { max: waiter?.max ?? 6, title: waiter?.title ?? 'Surat' };
+export function cameraRequest(): { max: number; title: string; hint?: string } {
+  return { max: waiter?.max ?? 6, title: waiter?.title ?? 'Surat', hint: waiter?.hint };
 }
 
 export function finishCamera(shots: Shot[]) {

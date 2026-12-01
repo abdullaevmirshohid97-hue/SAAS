@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
+  FileText,
   ImagePlus,
   Package,
   Paperclip,
@@ -538,6 +539,165 @@ export function DocAttachments({
       </div>
       {view !== null && (
         <Lightbox items={attachments} start={view} onClose={() => setView(null)} title="Ilova" />
+      )}
+    </div>
+  );
+}
+
+// -----------------------------------------------------------------------------
+// Yetkazib beruvchi hujjatlari: shartnoma nusxasi (surat yoki PDF), guvohnoma va h.k.
+// -----------------------------------------------------------------------------
+
+const MAX_PDF_BYTES = 3.4 * 1024 * 1024;
+
+function fileBase64(f: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]+,/, ''));
+    r.onerror = () => reject(new Error('Faylni o‘qib bo‘lmadi'));
+    r.readAsDataURL(f);
+  });
+}
+
+const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+
+/** Yetkazib beruvchi kartasidagi hujjatlar: suratlar kattalashadi, PDF yangi oynada ochiladi. */
+export function SupplierFiles({ supplierId }: { supplierId: string }) {
+  const { can } = useApp();
+  const qc = useQueryClient();
+  const canManage = can('parties.manage');
+  const key = ['supplier-files', supplierId];
+  const list = useQuery({
+    queryKey: key,
+    queryFn: () => http.get<MediaView[]>(`/suppliers/${supplierId}/files`),
+  });
+  const [view, setView] = useState<number | null>(null);
+  const done = (files: MediaView[]) => {
+    qc.setQueryData(key, files);
+    void qc.invalidateQueries({ queryKey: ['suppliers'] });
+  };
+  const upload = useMutation({
+    mutationFn: async (files: File[]) => {
+      let last: { files: MediaView[]; duplicate: boolean } | null = null;
+      for (const f of files) {
+        let body: Record<string, unknown>;
+        if (isPdf(f)) {
+          if (f.size > MAX_PDF_BYTES) throw new Error(`${f.name}: PDF 3,4 MB dan katta`);
+          body = { data: await fileBase64(f), file_name: f.name.slice(0, 160) };
+        } else {
+          body = { ...(await prepareImage(f)), file_name: f.name.slice(0, 160) };
+        }
+        last = await http.post<{ files: MediaView[]; duplicate: boolean }>(
+          `/suppliers/${supplierId}/files`,
+          body,
+        );
+      }
+      return last;
+    },
+    onSuccess: (r) => {
+      if (!r) return;
+      done(r.files);
+      toast.success(r.duplicate ? 'Bu fayl allaqachon bor' : 'Hujjat saqlandi');
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) =>
+      http.del<{ files: MediaView[] }>(`/suppliers/${supplierId}/files/${id}`),
+    onSuccess: (r) => {
+      done(r.files);
+      toast.success('Hujjat o‘chirildi');
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const files = list.data ?? [];
+  const images = files.filter((f) => f.ext !== 'pdf');
+  const accept = (fl: FileList | File[] | null | undefined) =>
+    Array.from(fl ?? []).filter(
+      (f) => isPdf(f) || f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic)$/i.test(f.name),
+    );
+  const dz = useDropzone((f) => upload.mutate(f), canManage && !upload.isPending);
+  return (
+    <div
+      ref={dz.ref}
+      {...dz.handlers}
+      className={cn('rounded-lg', dz.over && 'ring-primary ring-2 ring-offset-2')}
+    >
+      <div className="mb-2 flex items-center gap-2 text-sm font-medium">
+        <Paperclip className="h-4 w-4" /> Shartnoma va hujjatlar
+        <span className="text-muted-foreground text-xs font-normal">{files.length}/20</span>
+      </div>
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+        {files.map((m) => (
+          <div
+            key={m.id}
+            className="group relative aspect-square overflow-hidden rounded-lg border bg-white"
+            title={m.file_name ?? undefined}
+          >
+            {m.ext === 'pdf' ? (
+              <button
+                type="button"
+                className="flex h-full w-full flex-col items-center justify-center gap-1 p-1 text-rose-700"
+                onClick={() => window.open(m.url, '_blank', 'noopener')}
+              >
+                <FileText className="h-8 w-8" />
+                <span className="line-clamp-2 break-all text-[10px] leading-tight text-slate-600">
+                  {m.file_name ?? 'PDF'}
+                </span>
+              </button>
+            ) : (
+              <img
+                src={m.thumb_url}
+                alt=""
+                loading="lazy"
+                className="h-full w-full cursor-zoom-in object-cover"
+                onClick={() => setView(images.findIndex((x) => x.id === m.id))}
+              />
+            )}
+            {canManage && (
+              <button
+                type="button"
+                title="O‘chirish"
+                className="absolute right-1 top-1 rounded bg-white/90 p-1 text-rose-600 opacity-0 group-hover:opacity-100"
+                onClick={() => {
+                  if (window.confirm('Hujjat o‘chirilsinmi?')) remove.mutate(m.id);
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+        {canManage && files.length < 20 && (
+          <label
+            className={cn(
+              'text-muted-foreground hover:border-primary hover:text-primary flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed text-center text-[11px] transition',
+              upload.isPending && 'pointer-events-none animate-pulse opacity-60',
+            )}
+          >
+            <ImagePlus className="h-6 w-6" />
+            <span className="px-1 leading-tight">
+              {upload.isPending ? 'Yuklanmoqda…' : 'Shartnoma (surat / PDF)'}
+            </span>
+            <input
+              type="file"
+              accept="image/*,application/pdf"
+              multiple
+              hidden
+              onChange={(e) => {
+                const f = accept(e.target.files);
+                e.target.value = '';
+                if (f.length) upload.mutate(f);
+              }}
+            />
+          </label>
+        )}
+      </div>
+      {!files.length && !canManage && (
+        <div className="text-muted-foreground text-sm">Hujjat qo‘shilmagan</div>
+      )}
+      {view !== null && view >= 0 && (
+        <Lightbox items={images} start={view} onClose={() => setView(null)} title="Hujjat" />
       )}
     </div>
   );

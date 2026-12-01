@@ -14,6 +14,10 @@ export type MediaView = MediaRef & {
   is_primary: boolean;
   created_by: string | null;
   created_at: string;
+  /** 'jpg' | 'png' | 'webp' | 'pdf' (yetkazib beruvchi shartnomasi PDF bo'lishi mumkin) */
+  ext?: string;
+  /** Asl fayl nomi (PDF uchun ro'yxatda ko'rinadi) */
+  file_name?: string | null;
 };
 export type PreparedImage = { data: string; thumb: string };
 

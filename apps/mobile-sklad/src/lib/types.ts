@@ -1,4 +1,4 @@
-// API javoblari (Sklad 2.1). Faqat ilova ishlatadigan maydonlar.
+// API javoblari (Sklad 2.2). Faqat ilova ishlatadigan maydonlar.
 
 export type MediaRef = { sha: string; thumb_sha: string; url: string; thumb_url: string };
 export type MediaView = MediaRef & {
@@ -10,6 +10,9 @@ export type MediaView = MediaRef & {
   is_primary: boolean;
   created_by: string | null;
   created_at: string;
+  /** 2.2: fayl turi (pdf — shartnoma) va asl nomi */
+  ext?: 'jpg' | 'png' | 'webp' | 'pdf';
+  file_name?: string | null;
 };
 
 export type Company = { id: string; name: string; slug: string; status: string; role: string };
@@ -35,7 +38,16 @@ export type Ctx = {
   schema_version: string;
 };
 
-export type Unit = { id?: string; name: string; factor: string | number; barcode: string | null };
+/** Qadoq (ena): 1 quti = factor dona; o'z shtrix-kodi/QR va narxi bo'lishi mumkin. */
+export type Unit = {
+  id?: string;
+  name: string;
+  factor: string | number;
+  barcode: string | null;
+  sale_price?: string | number | null;
+};
+
+export type LocationRef = { id: string; code: string };
 
 export type Product = {
   id: string;
@@ -56,8 +68,11 @@ export type Product = {
   available?: string;
   min_qty?: string | null;
   track_lots: boolean;
+  marking_required?: boolean;
   is_active: boolean;
   units?: Unit[] | null;
+  /** Tanlangan omborda qaysi polkada turgani (lookup/ro'yxatda omborga qarab). */
+  location?: LocationRef | null;
   image: MediaRef | null;
 };
 
@@ -83,13 +98,28 @@ export type ProductFull = Product & {
     unit_cost: string;
   }>;
   sold_30d: number;
+  locations?: Array<{
+    warehouse_id: string;
+    warehouse_name: string;
+    location_id: string;
+    location_code: string;
+  }>;
+  marking?: { in_stock: number; sold: number };
 };
 
 export type Lookup = {
   product: Product & { unit_id: string | null; unit_name: string | null; factor: string };
-  unit: { id: string; name: string; factor: number } | null;
-  scan: { kind: string; expiry: string | null; batch: string | null };
+  unit: { id: string; name: string; factor: number; sale_price?: number | null } | null;
+  scan: {
+    kind: string;
+    expiry: string | null;
+    batch: string | null;
+    serial?: string | null;
+    gtin?: string | null;
+  };
   lot: { lot_id: string; lot_no: string; expiry_date: string | null } | null;
+  /** Markirovka kodi (DataMatrix) — 'new' (hali ro'yxatda yo'q), 'in_stock', 'sold'… */
+  marking?: { code: string; status: string; warehouse_id: string | null } | null;
 };
 
 export type Warehouse = {
@@ -98,6 +128,19 @@ export type Warehouse = {
   name: string;
   kind: string;
   is_active: boolean;
+  address?: string | null;
+  note?: string | null;
+  sku_count?: number;
+  location_count?: number;
+};
+export type Location = {
+  id: string;
+  warehouse_id: string;
+  code: string;
+  name: string | null;
+  sort_order: number;
+  is_active: boolean;
+  product_count: number;
 };
 export type Party = {
   id: string;
@@ -105,6 +148,69 @@ export type Party = {
   phone: string | null;
   code?: string | null;
   balance?: string;
+};
+/** Yetkazib beruvchi anketasi (2.2). */
+export type Supplier = Party & {
+  tax_id?: string | null;
+  email?: string | null;
+  address?: string | null;
+  note?: string | null;
+  is_active?: boolean;
+  payment_terms_days?: number | null;
+  legal_name?: string | null;
+  contact_person?: string | null;
+  phone2?: string | null;
+  bank_name?: string | null;
+  bank_account?: string | null;
+  mfo?: string | null;
+  vat_code?: string | null;
+  contract_no?: string | null;
+  contract_date?: string | null;
+  contract_until?: string | null;
+  file_count?: number;
+  last_receipt_on?: string | null;
+};
+export type Statement = {
+  party: Supplier;
+  from: string;
+  to: string;
+  opening: number;
+  debit: number;
+  credit: number;
+  closing: number;
+  entries: Array<{
+    id: string;
+    occurred_on: string;
+    entry_type: string;
+    amount: string;
+    note: string | null;
+    document_id: string | null;
+    document_number: string | null;
+    payment_number: string | null;
+    account_name: string | null;
+    balance: number;
+  }>;
+};
+export type StaffUser = {
+  user_id: string;
+  email: string | null;
+  full_name: string | null;
+  phone: string | null;
+  status: string;
+  is_active: boolean;
+  is_owner: boolean;
+  role_id: string | null;
+  role_code: string;
+  role_name: string;
+  warehouse_ids: string[] | null;
+};
+export type Role = {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  is_system: boolean;
+  users: number;
 };
 
 export type DocType =
@@ -152,6 +258,9 @@ export type DocLine = {
   lot_no: string | null;
   expiry_date: string | null;
   system_qty?: string | null;
+  location_code?: string | null;
+  marking_codes?: string[] | null;
+  note?: string | null;
   image: MediaRef | null;
 };
 
@@ -196,6 +305,11 @@ export type StockRow = {
   sale_price: string;
   nearest_expiry: string | null;
   days_left: string | null;
+  track_lots?: boolean;
+  marking_required?: boolean;
+  location_id?: string | null;
+  location_code?: string | null;
+  units?: Unit[] | null;
   image: MediaRef | null;
 };
 

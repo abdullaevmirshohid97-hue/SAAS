@@ -354,6 +354,23 @@ function LineRow({ l, type, priced }: { l: DocLine; type: string; priced: boolea
           {l.lot_no ? ` · partiya ${l.lot_no}` : ''}
           {l.expiry_date ? ` · ${l.expiry_date}` : ''}
         </T>
+        {!!l.note && (
+          <T v="caption" muted numberOfLines={1}>
+            {l.note}
+          </T>
+        )}
+        {(!!l.location_code || !!l.marking_codes?.length) && (
+          <View style={{ flexDirection: 'row', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
+            {!!l.location_code && <Badge label={l.location_code} icon="grid-outline" />}
+            {!!l.marking_codes?.length && (
+              <Badge
+                label={`markirovka ${l.marking_codes.length}`}
+                icon="qr-code-outline"
+                tone="primary"
+              />
+            )}
+          </View>
+        )}
       </Touch>
       <View style={{ alignItems: 'flex-end', minWidth: 72 }}>
         {type === 'count' && l.system_qty != null ? (

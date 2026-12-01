@@ -78,13 +78,13 @@ export class WarehouseMoneyService {
            to_char(x.contract_until, 'YYYY-MM-DD') AS contract_until,
            (SELECT count(*)::int FROM media md WHERE md.owner_type = 'supplier' AND md.owner_id = x.id
                AND md.deleted_at IS NULL) AS file_count,
-           (SELECT max(d.doc_date) FROM stock_documents d WHERE d.supplier_id = x.id AND d.doc_type = 'receipt'
-               AND d.status = 'posted') AS last_receipt_on`;
+           to_char((SELECT max(d.doc_date) FROM stock_documents d WHERE d.supplier_id = x.id
+               AND d.doc_type = 'receipt' AND d.status = 'posted'), 'YYYY-MM-DD') AS last_receipt_on`;
     const rows = await this.db.query(
       a.tenantId,
       `SELECT x.id, x.code, x.name, x.tax_id, x.phone, x.email, x.address, x.note, x.is_active,
               x.payment_terms_days ${extra},
-              COALESCE(b.balance, 0) AS balance, b.last_at,
+              COALESCE(b.balance, 0) AS balance, to_char(b.last_at, 'YYYY-MM-DD') AS last_at,
               count(*) OVER()::int AS total_count
          FROM ${t} x
          LEFT JOIN (SELECT party_id, sum(amount) AS balance, max(occurred_on) AS last_at FROM party_ledger
@@ -168,7 +168,16 @@ export class WarehouseMoneyService {
       .object({ from: dateStr.default(`${today.slice(0, 7)}-01`), to: dateStr.default(today) })
       .parse(query);
     return this.db.pool(a.tenantId, async (pool) => {
-      const party = await pool.query(`SELECT * FROM ${PARTY_TABLE[type]} WHERE id = $1`, [id]);
+      // DATE ustunlari matn bo'lib ketadi: pg ularni server vaqt mintaqasidagi Date qiladi va
+      // JSON'da UTC'ga o'tib, Toshkentda bir kun orqaga siljiydi (shartnoma sanasi).
+      const dates =
+        type === 'supplier'
+          ? `, to_char(contract_date, 'YYYY-MM-DD') AS contract_date,
+             to_char(contract_until, 'YYYY-MM-DD') AS contract_until`
+          : '';
+      const party = await pool.query(`SELECT *${dates} FROM ${PARTY_TABLE[type]} WHERE id = $1`, [
+        id,
+      ]);
       if (!party.rows[0]) throw new NotFoundException('Topilmadi');
       const opening = await pool.query<{ s: string }>(
         `SELECT COALESCE(sum(amount), 0) AS s FROM party_ledger WHERE party_type = $1 AND party_id = $2 AND occurred_on < $3`,

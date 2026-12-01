@@ -202,8 +202,19 @@ export type Product = Row & {
   stock: string;
   available: string;
   track_lots: boolean;
+  /** Har dona DataMatrix (markirovka) kodi bilan kirim/sotiladi */
+  marking_required?: boolean;
   is_active: boolean;
-  units: Array<{ id: string; name: string; factor: string; barcode: string | null }> | null;
+  /** Qadoqlar (ena): quti/blok — ichidagi dona soni, o'z kodi va (bo'lsa) quti narxi */
+  units: Array<{
+    id: string;
+    name: string;
+    factor: string;
+    barcode: string | null;
+    sale_price?: string | number | null;
+  }> | null;
+  /** Tanlangan ombordagi asosiy joyi (polka) */
+  location?: { id: string; code: string } | null;
   /** Asosiy surat (imzolangan havolalar). */
   image?: MediaRef | null;
 };

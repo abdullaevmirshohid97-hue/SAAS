@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Pencil, Plus } from 'lucide-react';
+import { Grid3x3, Pencil, Plus } from 'lucide-react';
 import { Badge, Button, Card, CardContent, cn } from '@clary/ui-web';
 
 import { Empty, Field, Loading, Modal, PageHeader, Select, TextInput } from '../components/ui';
@@ -14,6 +14,7 @@ export default function WarehousesPage() {
   const { can } = useApp();
   const whs = useWarehouses(true);
   const [edit, setEdit] = useState<Row | 'new' | null>(null);
+  const [shelves, setShelves] = useState<Row | null>(null);
   return (
     <div className="space-y-3">
       <PageHeader
@@ -29,9 +30,7 @@ export default function WarehousesPage() {
       {whs.isLoading ? (
         <Loading />
       ) : whs.list.length === 0 ? (
-        <Empty>
-          Hali ombor yo‘q. Birinchi omborni qo‘shing (masalan: “Asosiy ombor”, kod MAIN).
-        </Empty>
+        <Empty>Hali ombor yo‘q. Birinchi omborni qo‘shing (masalan: “Asosiy ombor”).</Empty>
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {whs.list.map((w) => (
@@ -68,6 +67,11 @@ export default function WarehousesPage() {
                     </div>
                   )}
                 </div>
+                <div className="flex items-center justify-between gap-2">
+                  <Button size="sm" variant="outline" onClick={() => setShelves(w)}>
+                    <Grid3x3 className="h-4 w-4" /> Polkalar · {w.location_count ?? 0}
+                  </Button>
+                </div>
                 <div className="text-muted-foreground flex flex-wrap gap-2 text-xs">
                   {w.responsible_name && (
                     <Badge variant="outline">Mas’ul: {w.responsible_name}</Badge>
@@ -80,6 +84,7 @@ export default function WarehousesPage() {
         </div>
       )}
       {edit && <WarehouseDialog w={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />}
+      {shelves && <ShelvesDialog w={shelves} onClose={() => setShelves(null)} />}
     </div>
   );
 }
@@ -104,6 +109,8 @@ function WarehouseDialog({ w, onClose }: { w: Row | null; onClose: () => void })
     mutationFn: () => {
       const body = {
         ...f,
+        // Kod bo'sh bo'lsa server nomdan yasaydi (ASOSIY-OMBOR)
+        code: f.code || undefined,
         address: f.address || null,
         note: f.note || null,
         responsible_user_id: f.responsible_user_id || null,
@@ -123,17 +130,17 @@ function WarehouseDialog({ w, onClose }: { w: Row | null; onClose: () => void })
       onClose={onClose}
       title={w ? w.name : 'Yangi ombor'}
       footer={
-        <Button disabled={!f.code || !f.name || save.isPending} onClick={() => save.mutate()}>
+        <Button disabled={!f.name || save.isPending} onClick={() => save.mutate()}>
           Saqlash
         </Button>
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Kod *">
+        <Field label="Kod">
           <TextInput
             value={f.code}
             onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })}
-            placeholder="MAIN"
+            placeholder="bo‘sh — nomdan avtomatik"
           />
         </Field>
         <Field label="Nomi *">
@@ -175,6 +182,129 @@ function WarehouseDialog({ w, onClose }: { w: Row | null; onClose: () => void })
           />{' '}
           Faol (qoldiq bo‘lsa arxivlanmaydi)
         </label>
+      </div>
+    </Modal>
+  );
+}
+
+/** Polka diapazoni: "A1-A12" → A1…A12, "B01-B05" → nol bilan; diapazonsiz — bitta kod. */
+function expandRange(input: string): string[] {
+  const t = input.trim().toUpperCase();
+  const m = /^([A-Z\u0400-\u04FF]*[-./]?)(\d+)\s*[-–—]\s*\1?(\d+)$/.exec(t);
+  if (!m) return t ? [t] : [];
+  const prefix = m[1] ?? '';
+  const from = Number(m[2]);
+  const to = Number(m[3]);
+  if (!(to >= from) || to - from > 499) return [];
+  const width = m[2]!.length > 1 && m[2]!.startsWith('0') ? m[2]!.length : 0;
+  const out: string[] = [];
+  for (let n = from; n <= to; n++)
+    out.push(`${prefix}${width ? String(n).padStart(width, '0') : n}`);
+  return out;
+}
+
+/** Omborning polkalari (joylar): A1, A2 … — kirim/inventarizatsiyada tovar joyi. */
+function ShelvesDialog({ w, onClose }: { w: Row; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { can } = useApp();
+  const list = useQuery({
+    queryKey: ['locations', w.id],
+    queryFn: () => http.get<Row[]>(`/warehouses/${w.id}/locations`),
+  });
+  const [text, setText] = useState('');
+  const codes = expandRange(text);
+  const have = new Set((list.data ?? []).map((l) => String(l.code).toUpperCase()));
+  const fresh = codes.filter((x) => !have.has(x));
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['locations', w.id] });
+    void qc.invalidateQueries({ queryKey: ['warehouses'] });
+  };
+  const add = useMutation({
+    mutationFn: () =>
+      http.post<{ created: number }>(`/warehouses/${w.id}/locations`, { codes: fresh }),
+    onSuccess: (r) => {
+      toast.success(`${r.created} ta polka qo‘shildi`);
+      setText('');
+      refresh();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const patch = useMutation({
+    mutationFn: (x: { id: string; body: Record<string, unknown> }) =>
+      http.patch(`/locations/${x.id}`, x.body),
+    onSuccess: refresh,
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const active = (list.data ?? []).filter((l) => l.is_active);
+  const archived = (list.data ?? []).filter((l) => !l.is_active);
+  const manage = can('warehouses.manage');
+  return (
+    <Modal open onClose={onClose} title={`${w.name} — polkalar`}>
+      <div className="space-y-4">
+        <p className="text-muted-foreground text-sm">
+          Polka — tovar turgan aniq joy (A1, A2 …). Kirimda tovar qaysi polkaga qo‘yilgani
+          belgilanadi, mahsulot kartasida ko‘rinadi, inventarizatsiyani polka bo‘yicha o‘tkazish
+          mumkin.
+        </p>
+        {(manage || can('docs.receipt')) && (
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Kod yoki diapazon" className="min-w-[220px] flex-1">
+              <TextInput
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="A7  yoki  A1-A12"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && fresh.length) add.mutate();
+                }}
+              />
+            </Field>
+            <Button disabled={!fresh.length || add.isPending} onClick={() => add.mutate()}>
+              <Plus className="h-4 w-4" /> Qo‘shish{fresh.length ? ` (${fresh.length})` : ''}
+            </Button>
+          </div>
+        )}
+        {list.isLoading ? (
+          <Loading />
+        ) : active.length === 0 ? (
+          <Empty>Polka yo‘q — yuqorida “A1-A10” kabi diapazon kiriting.</Empty>
+        ) : (
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+            {active.map((l) => (
+              <div key={l.id} className="rounded-md border p-2">
+                <div className="font-semibold">{l.code}</div>
+                <div className="text-muted-foreground text-xs">{l.product_count} tovar</div>
+                {manage && (
+                  <div className="mt-1 flex gap-2 text-xs">
+                    <button
+                      className="text-primary hover:underline"
+                      onClick={() => {
+                        const code = window.prompt('Polka kodi', String(l.code));
+                        if (code && code.trim())
+                          patch.mutate({ id: l.id, body: { code: code.trim().toUpperCase() } });
+                      }}
+                    >
+                      nomi
+                    </button>
+                    <button
+                      className="text-destructive hover:underline"
+                      onClick={() => {
+                        if (window.confirm(`${l.code} polkasini arxivga olasizmi?`))
+                          patch.mutate({ id: l.id, body: { is_active: false } });
+                      }}
+                    >
+                      arxiv
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {archived.length > 0 && (
+          <div className="text-muted-foreground text-xs">
+            Arxivda: {archived.map((l) => l.code).join(', ')}
+          </div>
+        )}
       </div>
     </Modal>
   );

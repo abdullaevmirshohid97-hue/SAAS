@@ -8,6 +8,7 @@ import {
   PauseCircle,
   Plus,
   Printer,
+  QrCode,
   RotateCcw,
   Trash2,
   Undo2,
@@ -47,13 +48,16 @@ import { openDrawer } from '../lib/print/printer';
 type Line = {
   key: string;
   product: Product;
-  units: Array<{ name: string; factor: number }>;
+  /** sale_price — qadoq (quti/blok) narxi belgilangan bo'lsa */
+  units: Array<{ name: string; factor: number; sale_price?: number | null }>;
   factor: number;
   unitLabel: string | null;
   count: string;
   price: string; // tanlangan birlik narxi
   discount: string;
   lot_id: string | null;
+  /** Markirovka (DataMatrix) kodlari — har sotilgan dona (eski savatlarda yo'q) */
+  codes?: string[];
 };
 
 const CART_KEY = `clary.sklad.cart.${deviceKey()}`;
@@ -61,6 +65,27 @@ const PARK_KEY = `clary.sklad.parked.${deviceKey()}`;
 
 function listPrice(p: Product, priceType: 'retail' | 'wholesale') {
   return Number(priceType === 'wholesale' ? (p.wholesale_price ?? p.sale_price) : p.sale_price);
+}
+
+/** Birlik narxi: qadoqning o'z narxi (quti narxi) bo'lsa — o'sha, aks holda dona narxi × soni. */
+function unitListPrice(
+  p: Product,
+  u: { factor: number; sale_price?: number | null },
+  priceType: 'retail' | 'wholesale',
+) {
+  if (u.factor !== 1 && u.sale_price) return u.sale_price;
+  return Math.round(listPrice(p, priceType) * u.factor * 100) / 100;
+}
+
+function unitsOf(p: Product): Line['units'] {
+  return [
+    { name: unit(p.base_unit), factor: 1, sale_price: null },
+    ...(p.units ?? []).map((u) => ({
+      name: u.name,
+      factor: Number(u.factor),
+      sale_price: u.sale_price == null || u.sale_price === '' ? null : Number(u.sale_price),
+    })),
+  ];
 }
 
 function lineTotal(l: Line) {
@@ -138,43 +163,86 @@ function SellTab() {
 
   const needShift = ctx.settings.require_shift && !shift.data?.shift;
 
+  // Skaner tez kod yuborsa ham savat holati yo'qolmasin (markirovka takrorini aniq tekshirish).
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
   const add = useCallback(
     (p: Picked) => {
       const prod = p.product;
       if (!prod.is_active) toast.warning(`${prod.name}: arxivda`);
-      const factor = p.unit?.factor ?? 1;
-      setLines((cur) => {
+      const cur = linesRef.current;
+      const mk = p.marking ?? null;
+      let next: Line[];
+      if (mk) {
+        // Markirovka kodi — aniq bir dona: takror yoki allaqachon sotilgani rad etiladi.
+        if (mk.status === 'sold' || mk.status === 'written_off') {
+          toast.error(
+            mk.status === 'sold' ? 'Bu dona allaqachon sotilgan' : 'Bu dona hisobdan chiqarilgan',
+          );
+          return;
+        }
+        if (cur.some((l) => l.codes?.includes(mk.raw))) {
+          toast.warning('Bu dona allaqachon savatda');
+          return;
+        }
+        const base = (l: Line) => parseNum(l.count) * l.factor;
+        const hole = cur.findIndex(
+          (l) => l.product.id === prod.id && (l.codes?.length ?? 0) < base(l),
+        );
+        const j = cur.findIndex((l) => l.product.id === prod.id && l.factor === 1);
+        if (hole >= 0)
+          next = cur.map((l, k) =>
+            k === hole ? { ...l, codes: [...(l.codes ?? []), mk.raw] } : l,
+          );
+        else if (j >= 0)
+          next = cur.map((l, k) =>
+            k === j
+              ? { ...l, count: String(parseNum(l.count) + 1), codes: [...(l.codes ?? []), mk.raw] }
+              : l,
+          );
+        else next = [...cur, newLine(prod, null, p.lot?.lot_id ?? null, [mk.raw])];
+      } else {
+        const factor = p.unit?.factor ?? 1;
         const i = cur.findIndex(
           (l) =>
             l.product.id === prod.id && l.factor === factor && l.lot_id === (p.lot?.lot_id ?? null),
         );
-        if (i >= 0) {
-          const copy = [...cur];
-          copy[i] = { ...copy[i]!, count: String(parseNum(copy[i]!.count) + 1) };
-          return copy;
-        }
-        const units = [
-          { name: unit(prod.base_unit), factor: 1 },
-          ...((prod.units ?? []) as Array<{ name: string; factor: string }>).map((u) => ({
-            name: u.name,
-            factor: Number(u.factor),
-          })),
-        ];
-        return [
-          ...cur,
-          {
-            key: uid(),
-            product: prod,
-            units,
-            factor,
-            unitLabel: p.unit?.name ?? null,
-            count: '1',
-            price: String(Math.round(listPrice(prod, priceType) * factor * 100) / 100),
-            discount: '',
-            lot_id: p.lot?.lot_id ?? null,
-          },
-        ];
-      });
+        next =
+          i >= 0
+            ? cur.map((l, k) => (k === i ? { ...l, count: String(parseNum(l.count) + 1) } : l))
+            : [...cur, newLine(prod, p.unit, p.lot?.lot_id ?? null, [])];
+      }
+      linesRef.current = next;
+      setLines(next);
+
+      function newLine(
+        prod: Product,
+        u: Picked['unit'],
+        lotId: string | null,
+        codes: string[],
+      ): Line {
+        const units = unitsOf(prod);
+        const factor = u?.factor ?? 1;
+        const uu = units.find((x) => x.factor === factor) ?? {
+          factor,
+          sale_price: u?.sale_price ?? null,
+        };
+        return {
+          key: uid(),
+          product: prod,
+          units,
+          factor,
+          unitLabel: u?.name ?? null,
+          count: '1',
+          // Quti kodi skanerlansa — quti narxi (belgilangan bo'lsa), aks holda dona × soni.
+          price: String(
+            unitListPrice(prod, { ...uu, sale_price: u?.sale_price ?? uu.sale_price }, priceType),
+          ),
+          discount: '',
+          lot_id: lotId,
+          codes,
+        };
+      }
     },
     [priceType],
   );
@@ -184,7 +252,13 @@ function SellTab() {
     setLines((cur) =>
       cur.map((l) => ({
         ...l,
-        price: String(Math.round(listPrice(l.product, priceType) * l.factor * 100) / 100),
+        price: String(
+          unitListPrice(
+            l.product,
+            l.units.find((u) => u.factor === l.factor) ?? { factor: l.factor },
+            priceType,
+          ),
+        ),
       })),
     );
   }, [priceType]);
@@ -212,6 +286,7 @@ function SellTab() {
           unit_label: l.factor !== 1 ? l.unitLabel : null,
           unit_factor: l.factor,
           lot_id: l.lot_id,
+          marking_codes: l.codes?.length ? l.codes : undefined,
         })),
         payments,
         tendered: payments.reduce((s, p) => s + p.amount, 0),
@@ -363,6 +438,20 @@ function SellTab() {
                             {unit(l.product.base_unit)}
                             {short ? ' — yetmaydi!' : ''}
                           </div>
+                          {(l.product.marking_required || (l.codes?.length ?? 0) > 0) && (
+                            <div
+                              className={cn(
+                                'mt-0.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium',
+                                (l.codes?.length ?? 0) >= need
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+                              )}
+                              title="Har donaning DataMatrix kodini skanerlang"
+                            >
+                              <QrCode className="h-3 w-3" /> markirovka {l.codes?.length ?? 0}/
+                              {qty(need)}
+                            </div>
+                          )}
                         </Td>
                         <Td right className="w-40">
                           <div className="flex items-center gap-1">
@@ -402,9 +491,7 @@ function SellTab() {
                                 upd(l.key, {
                                   factor: f,
                                   unitLabel: f === 1 ? null : u.name,
-                                  price: String(
-                                    Math.round(listPrice(l.product, priceType) * f * 100) / 100,
-                                  ),
+                                  price: String(unitListPrice(l.product, u, priceType)),
                                 });
                               }}
                             >

@@ -77,7 +77,9 @@ export default function ProductDetail() {
     if (!p) return;
     const left = Math.max(1, 8 - slides.length);
     const shots =
-      src === 'camera' ? await cap.fromCamera(left, p.name) : await cap.fromGallery(left);
+      src === 'camera'
+        ? await cap.fromCamera(left, p.name, { whiteBg: true })
+        : await cap.fromGallery(left, { whiteBg: true });
     for (const [i, s] of shots.entries()) {
       await enqueuePhoto({
         target: { type: 'product', id: p.id, label: p.name },
@@ -271,6 +273,20 @@ export default function ProductDetail() {
             {!!p.category_name && <Badge label={p.category_name} tone="primary" />}
             {!p.is_active && <Badge label="arxivda" tone="danger" />}
             {p.track_lots && <Badge label="partiyali" tone="warning" />}
+            {p.marking_required && (
+              <Badge
+                label={p.marking ? `markirovka · omborda ${p.marking.in_stock}` : 'markirovkali'}
+                icon="qr-code-outline"
+                tone="primary"
+              />
+            )}
+            {(p.locations ?? []).map((l) => (
+              <Badge
+                key={l.warehouse_id}
+                label={`${l.location_code} · ${l.warehouse_name}`}
+                icon="grid-outline"
+              />
+            ))}
           </View>
           {cap.busy && <Skeleton h={4} r={2} />}
         </View>
@@ -281,10 +297,15 @@ export default function ProductDetail() {
             <Stat label="Ulgurji" value={money(p.wholesale_price)} sub="so‘m" />
           ) : null}
           {showCost && (
+            // Kirim bo'lmagan yangi mahsulotda last_cost 0 — kiritilgan kirim narxi ko'rsatiladi.
             <Stat
               label="Tannarx"
-              value={money(p.avg_cost ?? p.last_cost ?? p.purchase_price)}
-              sub="o‘rtacha"
+              value={money(
+                Number(p.avg_cost ?? 0) ||
+                  Number(p.last_cost ?? 0) ||
+                  Number(p.purchase_price ?? 0),
+              )}
+              sub={Number(p.avg_cost ?? 0) || Number(p.last_cost ?? 0) ? 'o‘rtacha' : 'kirim narxi'}
             />
           )}
         </View>
@@ -354,9 +375,17 @@ export default function ProductDetail() {
                       <T v="caption" muted>
                         {u.barcode ?? ''}
                       </T>
-                      <T v="num">
-                        = {qty(u.factor)} {unit(p.base_unit)}
-                      </T>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <T v="num">
+                          = {qty(u.factor)} {unit(p.base_unit)}
+                        </T>
+                        <T v="caption" muted>
+                          {money(
+                            Number(u.sale_price ?? 0) || Number(p.sale_price) * Number(u.factor),
+                          )}{' '}
+                          so‘m
+                        </T>
+                      </View>
                     </View>
                   </View>
                 ))}

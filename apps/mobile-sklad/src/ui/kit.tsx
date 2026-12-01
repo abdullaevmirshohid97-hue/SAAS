@@ -603,24 +603,30 @@ export function Stepper({
   onChange,
   step = 1,
   min = 0,
+  compact = false,
+  placeholder,
 }: {
   value: string;
   onChange: (v: string) => void;
   step?: number;
   min?: number;
+  /** Ikki stepper yonma-yon (quti + dona) sig'ishi uchun ixcham */
+  compact?: boolean;
+  placeholder?: string;
 }) {
   const { c } = useTheme();
   const n = Number(String(value).replace(',', '.')) || 0;
   const set = (v: number) => onChange(String(Math.max(min, Math.round(v * 1000) / 1000)));
+  const side = compact ? 36 : 44;
   const btn = (name: IconName, d: number, label: string) => (
     <Touch
       haptic
       onPress={() => set(n + d)}
       onLongPress={() => set(n + d * 10)}
       accessibilityLabel={label}
-      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+      style={{ width: side, height: side, alignItems: 'center', justifyContent: 'center' }}
     >
-      <Ionicons name={name} size={22} color={c.primary} />
+      <Ionicons name={name} size={compact ? 20 : 22} color={c.primary} />
     </Touch>
   );
   return (
@@ -632,7 +638,7 @@ export function Stepper({
         borderWidth: 1.5,
         borderColor: c.border,
         backgroundColor: c.surface,
-        height: 46,
+        height: compact ? 40 : 46,
       }}
     >
       {btn('remove', -step, 'Kamaytirish')}
@@ -641,11 +647,13 @@ export function Stepper({
         onChangeText={(t) => onChange(t.replace(/[^0-9.,]/g, ''))}
         keyboardType="decimal-pad"
         selectTextOnFocus
+        placeholder={placeholder}
+        placeholderTextColor={c.textFaint}
         style={{
-          minWidth: 56,
+          minWidth: compact ? 40 : 56,
           textAlign: 'center',
           color: c.text,
-          fontSize: 18,
+          fontSize: compact ? 16 : 18,
           fontWeight: '700',
           paddingVertical: 0,
         }}

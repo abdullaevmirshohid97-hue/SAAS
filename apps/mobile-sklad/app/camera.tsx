@@ -142,6 +142,11 @@ export default function Camera() {
           <T v="caption" color="#fff" numberOfLines={1}>
             {req.title} · {shots.length}/{req.max}
           </T>
+          {!!req.hint && (
+            <T v="micro" color="rgba(255,255,255,0.85)" numberOfLines={2}>
+              {req.hint}
+            </T>
+          )}
         </View>
         <Touch
           onPress={() => setTorch((t) => !t)}

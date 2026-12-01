@@ -38,14 +38,12 @@ export function Sheet({
     }
   }, [open, y]);
   const maxH = Dimensions.get('window').height * (full ? 0.92 : 0.8);
+  // Klaviatura: Android'da Modal oynasi `adjustResize` bilan kichrayadi — panel klaviatura
+  // ustiga chiqadi. `statusBarTranslucent` QO'YILMAYDI: u oynani LAYOUT_FULLSCREEN qiladi va
+  // resize ishlamay qoladi (maydon va tugma klaviatura ostida qolardi). Joy yetmasa panel
+  // qisqaradi (flexShrink), ichidagi ro'yxat esa aylantiriladi.
   return (
-    <Modal
-      visible={open}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-      statusBarTranslucent
-    >
+    <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
@@ -58,8 +56,9 @@ export function Sheet({
             borderTopLeftRadius: radius.xl,
             borderTopRightRadius: radius.xl,
             maxHeight: maxH,
-            minHeight: full ? maxH : undefined,
-            paddingBottom: insets.bottom + 12,
+            height: full ? maxH : undefined,
+            flexShrink: 1,
+            paddingBottom: (Platform.OS === 'ios' ? insets.bottom : 0) + 12,
           }}
         >
           <View style={{ alignItems: 'center', paddingTop: 8 }}>

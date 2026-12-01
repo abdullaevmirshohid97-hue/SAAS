@@ -949,7 +949,8 @@ export class WarehouseCatalogService {
 
   /** Bitta joy ({code}) yoki bir yo'la ko'p ({codes: [A1…A12]}); bor kodlar o'tkazib yuboriladi. */
   async createLocations(a: Actor, warehouseId: string, body: unknown) {
-    requirePerm(a, 'warehouses.manage');
+    // Omborchi ham kirim paytida yangi polka ochadi ("A7 ga qo'ydim") — admin kutilmaydi.
+    if (!hasPerm(a, 'docs.receipt')) requirePerm(a, 'warehouses.manage');
     assertWarehouse(a, warehouseId);
     const many =
       body && typeof body === 'object' && Array.isArray((body as { codes?: unknown }).codes)

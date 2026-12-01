@@ -19,6 +19,7 @@ import {
   TextInput,
   Th,
 } from '../components/ui';
+import { SupplierFiles } from '../components/media';
 import { http, type Paged, type Row } from '../lib/api';
 import { useAccounts, useApp } from '../lib/ctx';
 import { exportXlsx } from '../lib/excel';
@@ -26,6 +27,31 @@ import { dateOnly, DOC_TYPE, fmt, PAY_KIND, parseNum, today } from '../lib/forma
 import { usePrint } from '../lib/print/use-print';
 
 type T = 'customer' | 'supplier';
+
+/** Shartnoma holati: amalda / tugayapti / muddati o'tgan. */
+function contractState(x: Row): { label: string; cls: string } | null {
+  if (!x.contract_no) return null;
+  const until = x.contract_until ? String(x.contract_until).slice(0, 10) : null;
+  if (!until) return { label: `№ ${x.contract_no}`, cls: 'bg-muted text-foreground' };
+  const t = today();
+  if (until < t)
+    return {
+      label: 'muddati o‘tgan',
+      cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300',
+    };
+  const days = Math.round(
+    (Date.parse(`${until}T00:00:00Z`) - Date.parse(`${t}T00:00:00Z`)) / 86_400_000,
+  );
+  return days <= 30
+    ? {
+        label: `${days} kunda tugaydi`,
+        cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+      }
+    : {
+        label: 'amalda',
+        cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
+      };
+}
 const PATH: Record<T, string> = { customer: '/customers', supplier: '/suppliers' };
 
 /** Kontragentlar: xaridor va yetkazib beruvchilar, qarz daftari, akt sverka, qarz yoshi. */
@@ -105,6 +131,17 @@ export default function PartiesPage() {
                       Nomi: x.name,
                       Telefon: x.phone ?? '',
                       STIR: x.tax_id ?? '',
+                      ...(type === 'supplier'
+                        ? {
+                            'Yuridik nomi': x.legal_name ?? '',
+                            'Mas’ul shaxs': x.contact_person ?? '',
+                            Bank: x.bank_name ?? '',
+                            'Hisob raqami': x.bank_account ?? '',
+                            MFO: x.mfo ?? '',
+                            Shartnoma: x.contract_no ?? '',
+                            'Shartnoma muddati': x.contract_until ? dateOnly(x.contract_until) : '',
+                          }
+                        : {}),
                       Qoldiq: Number(x.balance),
                     })),
                   )
@@ -128,6 +165,8 @@ export default function PartiesPage() {
                       <Th>Aloqa</Th>
                       {type === 'customer' && <Th>Narx turi</Th>}
                       {type === 'customer' && <Th right>Kredit limiti</Th>}
+                      {type === 'supplier' && <Th>Shartnoma</Th>}
+                      {type === 'supplier' && <Th>Oxirgi kirim</Th>}
                       <Th right>{type === 'customer' ? 'Qarzi (bizga)' : 'Qarzimiz'}</Th>
                       <Th />
                     </tr>
@@ -149,8 +188,43 @@ export default function PartiesPage() {
                         </Td>
                         <Td>
                           {x.phone ?? ''}
+                          {x.contact_person ? (
+                            <span className="text-muted-foreground text-xs">
+                              {' '}
+                              · {x.contact_person}
+                            </span>
+                          ) : null}
                           <div className="text-muted-foreground text-xs">{x.address ?? ''}</div>
                         </Td>
+                        {type === 'supplier' && (
+                          <Td>
+                            {(() => {
+                              const cs = contractState(x);
+                              return cs ? (
+                                <span
+                                  className={cn(
+                                    'rounded px-1.5 py-0.5 text-xs font-medium',
+                                    cs.cls,
+                                  )}
+                                >
+                                  {cs.label}
+                                </span>
+                              ) : (
+                                <span className="text-muted-foreground text-xs">—</span>
+                              );
+                            })()}
+                            {Number(x.file_count) > 0 && (
+                              <span className="text-muted-foreground ml-1 text-xs">
+                                · {x.file_count} fayl
+                              </span>
+                            )}
+                          </Td>
+                        )}
+                        {type === 'supplier' && (
+                          <Td className="text-xs">
+                            {x.last_receipt_on ? dateOnly(x.last_receipt_on) : '—'}
+                          </Td>
+                        )}
                         {type === 'customer' && (
                           <Td>{x.price_type === 'wholesale' ? 'Ulgurji' : 'Chakana'}</Td>
                         )}
@@ -298,8 +372,31 @@ function PartyDialog({
       credit_limit: party?.credit_limit ? String(Number(party.credit_limit)) : '',
       price_type: party?.price_type ?? 'retail',
       is_active: party?.is_active ?? true,
+      ...Object.fromEntries(
+        SUPPLIER_FIELDS.map((k) => [
+          k,
+          party?.[k] == null
+            ? ''
+            : String(party[k]).slice(
+                0,
+                k.startsWith('contract_d') || k === 'contract_until' ? 10 : undefined,
+              ),
+        ]),
+      ),
     });
   }, [party]);
+  const errors: Record<string, string> = {};
+  if (type === 'supplier') {
+    const v = (k: string) => String(f[k] ?? '').trim();
+    if (v('bank_account') && !/^\d{20}$/.test(v('bank_account')))
+      errors.bank_account = '20 ta raqam';
+    if (v('mfo') && !/^\d{5}$/.test(v('mfo'))) errors.mfo = '5 ta raqam';
+    if (v('tax_id') && !/^(\d{9}|\d{14})$/.test(v('tax_id')))
+      errors.tax_id = 'STIR — 9 raqam (JSHSHIR — 14)';
+    if (v('contract_until') && v('contract_date') && v('contract_until') < v('contract_date'))
+      errors.contract_until = 'Boshlanishidan oldin bo‘lmasin';
+  }
+  const hasErrors = Object.keys(errors).length > 0;
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setF((s) => ({
       ...s,
@@ -322,6 +419,8 @@ function PartyDialog({
       if (type === 'customer') {
         body.credit_limit = parseNum(f.credit_limit);
         body.price_type = f.price_type;
+      } else {
+        for (const k of SUPPLIER_FIELDS) body[k] = String(f[k] ?? '').trim() || null;
       }
       return party ? http.patch(`${PATH[type]}/${party.id}`, body) : http.post(PATH[type], body);
     },
@@ -336,10 +435,11 @@ function PartyDialog({
     <Modal
       open
       onClose={onClose}
+      wide={type === 'supplier'}
       title={party ? party.name : type === 'customer' ? 'Yangi xaridor' : 'Yangi yetkazib beruvchi'}
       footer={
         <Button
-          disabled={!String(f.name ?? '').trim() || save.isPending}
+          disabled={!String(f.name ?? '').trim() || hasErrors || save.isPending}
           onClick={() => save.mutate()}
         >
           Saqlash
@@ -353,9 +453,82 @@ function PartyDialog({
         <Field label="Telefon">
           <TextInput value={f.phone ?? ''} onChange={set('phone')} />
         </Field>
-        <Field label="STIR (INN)">
-          <TextInput value={f.tax_id ?? ''} onChange={set('tax_id')} />
+        <Field label="STIR (INN)" hint={errors.tax_id}>
+          <TextInput
+            value={f.tax_id ?? ''}
+            onChange={set('tax_id')}
+            className={cn(errors.tax_id && 'border-rose-500')}
+          />
         </Field>
+        {type === 'supplier' && (
+          <>
+            <Field label="Yuridik nomi" className="sm:col-span-2">
+              <TextInput
+                value={f.legal_name ?? ''}
+                onChange={set('legal_name')}
+                placeholder='"OILA SAVDO" MChJ'
+              />
+            </Field>
+            <Field label="Mas’ul shaxs (agent)">
+              <TextInput value={f.contact_person ?? ''} onChange={set('contact_person')} />
+            </Field>
+            <Field label="Qo‘shimcha telefon">
+              <TextInput value={f.phone2 ?? ''} onChange={set('phone2')} />
+            </Field>
+            <Field label="QQS kodi">
+              <TextInput value={f.vat_code ?? ''} onChange={set('vat_code')} />
+            </Field>
+            <Field label="Bank">
+              <TextInput
+                value={f.bank_name ?? ''}
+                onChange={set('bank_name')}
+                placeholder="Masalan: Kapitalbank"
+              />
+            </Field>
+            <Field label="Hisob raqami (20 raqam)" hint={errors.bank_account}>
+              <TextInput
+                value={f.bank_account ?? ''}
+                onChange={set('bank_account')}
+                inputMode="numeric"
+                className={cn(errors.bank_account && 'border-rose-500')}
+              />
+            </Field>
+            <Field label="MFO (5 raqam)" hint={errors.mfo}>
+              <TextInput
+                value={f.mfo ?? ''}
+                onChange={set('mfo')}
+                inputMode="numeric"
+                className={cn(errors.mfo && 'border-rose-500')}
+              />
+            </Field>
+            <Field label="Shartnoma raqami">
+              <TextInput
+                value={f.contract_no ?? ''}
+                onChange={set('contract_no')}
+                placeholder="SH-12/2026"
+              />
+            </Field>
+            <Field label="Shartnoma sanasi">
+              <input
+                type="date"
+                value={f.contract_date ?? ''}
+                onChange={set('contract_date')}
+                className="bg-background h-9 rounded-md border px-2 text-sm"
+              />
+            </Field>
+            <Field label="Amal qiladi (gacha)" hint={errors.contract_until}>
+              <input
+                type="date"
+                value={f.contract_until ?? ''}
+                onChange={set('contract_until')}
+                className={cn(
+                  'bg-background h-9 rounded-md border px-2 text-sm',
+                  errors.contract_until && 'border-rose-500',
+                )}
+              />
+            </Field>
+          </>
+        )}
         <Field label="Manzil" className="sm:col-span-2">
           <TextInput value={f.address ?? ''} onChange={set('address')} />
         </Field>
@@ -414,7 +587,16 @@ function StatementDialog({
   });
   const d = s.data;
   return (
-    <Modal open={!!party} onClose={onClose} wide title={`Akt sverka — ${party?.name ?? ''}`}>
+    <Modal
+      open={!!party}
+      onClose={onClose}
+      wide
+      title={`${type === 'supplier' ? 'Karta va akt sverka' : 'Akt sverka'} — ${party?.name ?? ''}`}
+    >
+      {type === 'supplier' && party && (
+        // Akt-sverka javobidagi to'liq anketa (qarz yoshi ro'yxatidan ochilganda ham).
+        <SupplierCard party={{ ...party, ...((d?.party as Row | undefined) ?? {}) }} />
+      )}
       <div className="flex flex-wrap items-end gap-2">
         <Field label="Dan">
           <input
@@ -512,6 +694,70 @@ function StatementDialog({
         </>
       )}
     </Modal>
+  );
+}
+
+const SUPPLIER_FIELDS = [
+  'legal_name',
+  'contact_person',
+  'phone2',
+  'vat_code',
+  'bank_name',
+  'bank_account',
+  'mfo',
+  'contract_no',
+  'contract_date',
+  'contract_until',
+] as const;
+
+/** Yetkazib beruvchi anketasi (kim, aloqa, rekvizit, shartnoma) va hujjatlari. */
+function SupplierCard({ party }: { party: Row }) {
+  const cs = contractState(party);
+  const rows: Array<[string, string | null | undefined]> = [
+    ['Yuridik nomi', party.legal_name],
+    ['STIR', party.tax_id],
+    ['QQS kodi', party.vat_code],
+    ['Mas’ul shaxs', party.contact_person],
+    ['Telefon', [party.phone, party.phone2].filter(Boolean).join(', ') || null],
+    ['Manzil', party.address],
+    [
+      'Bank',
+      [party.bank_name, party.mfo && `MFO ${party.mfo}`].filter(Boolean).join(' · ') || null,
+    ],
+    ['Hisob raqami', party.bank_account],
+    [
+      'Shartnoma',
+      party.contract_no
+        ? `№ ${party.contract_no}${party.contract_date ? ` · ${dateOnly(party.contract_date)}` : ''}${party.contract_until ? ` → ${dateOnly(party.contract_until)}` : ''}`
+        : null,
+    ],
+    ['To‘lov muddati', party.payment_terms_days ? `${party.payment_terms_days} kun` : null],
+  ];
+  const filled = rows.filter(([, v]) => v);
+  return (
+    <div className="space-y-3 rounded-lg border p-3">
+      <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+        Anketa
+        {cs && (
+          <span className={cn('rounded px-1.5 py-0.5 text-xs', cs.cls)}>shartnoma {cs.label}</span>
+        )}
+      </div>
+      {filled.length ? (
+        <div className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+          {filled.map(([k, v]) => (
+            <div key={k} className="flex gap-2">
+              <span className="text-muted-foreground w-32 shrink-0">{k}</span>
+              <span className="min-w-0 break-words">{v}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="text-muted-foreground text-sm">
+          Anketa to‘ldirilmagan — tahrirlash (qalam) tugmasi.
+        </div>
+      )}
+      <SupplierFiles supplierId={party.id} />
+    </div>
   );
 }
 

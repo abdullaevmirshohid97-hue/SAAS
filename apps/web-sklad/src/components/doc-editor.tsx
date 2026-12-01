@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Download, Trash2 } from 'lucide-react';
+import { Download, Plus, QrCode, Trash2, X } from 'lucide-react';
 import { Button, cn } from '@clary/ui-web';
 
 import { ApiError, http, type Product, type Row } from '../lib/api';
@@ -14,6 +14,11 @@ import { Field, Modal, NumInput, Select, Table, Td, TextInput, Th } from './ui';
 // =============================================================================
 // Hujjat muharriri: kirim, chiqim, ko'chirish, qaytarish, inventarizatsiya,
 // boshlang'ich qoldiq, ulgurji sotuv. Qoralama saqlash yoki darhol o'tkazish.
+//   • Polka (joy): kirim/boshlang'ich/inventarizatsiyada — hujjat bo'yicha umumiy
+//     polka yoki har qatorda alohida ("A1 ga qo'yildi").
+//   • Ena-bola: quti kodi skanerlansa — quti qatori (ichida N dona); dona kodi — dona.
+//   • Markirovka: DataMatrix kodi skanerlansa — o'sha dona kodi qatorga yoziladi;
+//     takror kod, omborda turgan kodni qayta kirim, sotilganini qayta sotish rad etiladi.
 // =============================================================================
 
 export type DocType =
@@ -25,10 +30,14 @@ export type DocType =
   | 'opening'
   | 'sale';
 
+type Unit = { name: string; factor: number; sale_price: number | null };
+/** Markirovka kodi: raw — skanerdan kelgan satr (serverga shu ketadi), key — taqqoslash uchun. */
+type Mark = { raw: string; key: string };
+
 type L = {
   key: string;
   product: Product;
-  units: Array<{ name: string; factor: number }>;
+  units: Unit[];
   factor: number;
   unitLabel: string | null;
   count: string;
@@ -38,16 +47,22 @@ type L = {
   expiry_date: string;
   lot_id: string | null;
   system?: number;
+  /** null — hujjatdagi umumiy polka */
+  location_id: string | null;
+  codes: Mark[];
 };
 
 const PRICED: DocType[] = ['receipt', 'opening', 'return_out', 'sale'];
+const INCOMING: DocType[] = ['receipt', 'opening'];
+const OUTGOING: DocType[] = ['sale', 'issue', 'return_out', 'transfer'];
 
-function unitsOf(p: Product) {
+function unitsOf(p: Product): Unit[] {
   return [
-    { name: unit(p.base_unit), factor: 1 },
-    ...((p.units ?? []) as Array<{ name: string; factor: string }>).map((u) => ({
+    { name: unit(p.base_unit), factor: 1, sale_price: null },
+    ...(p.units ?? []).map((u) => ({
       name: u.name,
       factor: Number(u.factor),
+      sale_price: u.sale_price == null || u.sale_price === '' ? null : Number(u.sale_price),
     })),
   ];
 }
@@ -59,6 +74,15 @@ function defaultPrice(type: DocType, p: Product, priceType: 'retail' | 'wholesal
     return Number(p.last_cost ?? 0) || Number(p.purchase_price ?? 0);
   }
   return 0;
+}
+
+/** Qatordagi miqdor asosiy birlikda (dona). */
+const baseQty = (l: L) => Math.round(parseNum(l.count) * l.factor * 1000) / 1000;
+
+/** Qatorning narxi tanlangan birlikda: ulgurji sotuvda quti narxi belgilangan bo'lsa — o'sha. */
+function unitPrice(type: DocType, l: Pick<L, 'price' | 'factor'>, u: Unit) {
+  if (type === 'sale' && u.sale_price) return String(u.sale_price);
+  return String(Math.round((parseNum(l.price) / l.factor) * u.factor * 100) / 100);
 }
 
 export function DocEditor({
@@ -74,7 +98,7 @@ export function DocEditor({
   onClose: () => void;
   onSaved?: (r: Row) => void;
 }) {
-  const { ctx } = useApp();
+  const { ctx, can } = useApp();
   const qc = useQueryClient();
   const whs = useWarehouses();
   const defWh = useDefaultWarehouse();
@@ -92,11 +116,32 @@ export function DocEditor({
   const [note, setNote] = useState('');
   const [receiveNow, setReceiveNow] = useState(true);
   const [blind, setBlind] = useState(false);
-  const [lines, setLines] = useState<L[]>([]);
+  const [defaultLoc, setDefaultLoc] = useState('');
+  const [codesFor, setCodesFor] = useState<string | null>(null);
+  const [lines, setLinesState] = useState<L[]>([]);
+  // Skaner tez-tez kod yuborganda (bir render ichida bir nechta) holat yo'qolmasin.
+  const linesRef = useRef<L[]>([]);
+  const setLines = (next: L[] | ((c: L[]) => L[])) => {
+    const v = typeof next === 'function' ? next(linesRef.current) : next;
+    linesRef.current = v;
+    setLinesState(v);
+  };
+
+  const usesLocation = type === 'receipt' || type === 'opening' || type === 'count';
+  const locsQ = useQuery({
+    queryKey: ['locations', warehouse],
+    queryFn: () => http.get<Row[]>(`/warehouses/${warehouse}/locations`),
+    enabled: open && usesLocation && !!warehouse,
+  });
+  const locations = useMemo(() => (locsQ.data ?? []).filter((l) => l.is_active), [locsQ.data]);
+  const locCode = (id: string | null | undefined) =>
+    id ? (locations.find((l) => l.id === id)?.code ?? '…') : null;
 
   // Tahrir: qoralamani yuklash.
   useEffect(() => {
     if (!open) return;
+    setCodesFor(null);
+    setDefaultLoc('');
     if (doc) {
       setWarehouse(doc.warehouse_id);
       setToWarehouse(doc.to_warehouse_id ?? '');
@@ -119,14 +164,15 @@ export function DocEditor({
             base_unit: l.base_unit,
             units: [],
             image: l.image ?? null,
+            marking_required: !!(l.marking_codes as string[] | null)?.length,
           } as unknown as Product;
           const f = Number(l.unit_factor ?? 1);
           return {
             key: uid(),
             product: p,
             units: [
-              { name: unit(l.base_unit), factor: 1 },
-              ...(f !== 1 ? [{ name: l.unit_label ?? `×${f}`, factor: f }] : []),
+              { name: unit(l.base_unit), factor: 1, sale_price: null },
+              ...(f !== 1 ? [{ name: l.unit_label ?? `×${f}`, factor: f, sale_price: null }] : []),
             ],
             factor: f,
             unitLabel: l.unit_label ?? null,
@@ -136,6 +182,8 @@ export function DocEditor({
             lot_no: l.lot_no ?? '',
             expiry_date: l.expiry_date ?? '',
             lot_id: l.lot_id ?? null,
+            location_id: l.location_id ?? null,
+            codes: ((l.marking_codes as string[] | null) ?? []).map((c) => ({ raw: c, key: c })),
           };
         }),
       );
@@ -153,72 +201,152 @@ export function DocEditor({
       setNote('');
       setLines([]);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, doc, type, defWh, ctx.settings.issue_reasons, ctx.settings.usd_rate]);
+
+  const chooseWarehouse = (id: string) => {
+    setWarehouse(id);
+    // Polkalar omborga tegishli — ombor almashsa tanlangan polkalar tozalanadi.
+    setDefaultLoc('');
+    setLines((c) => c.map((l) => ({ ...l, location_id: null })));
+  };
+
+  const newLine = (prod: Product, u: Picked['unit'], p: Picked | null, codes: Mark[]): L => {
+    const units = unitsOf(prod);
+    // Inventarizatsiya donada yuritiladi: quti skanerlansa — ichidagi dona soni qo'shiladi.
+    const f = type === 'count' ? 1 : (u?.factor ?? 1);
+    const uu = units.find((x) => x.factor === f) ?? units[0]!;
+    const base = { price: String(defaultPrice(type, prod, priceType)), factor: 1 };
+    return {
+      key: uid(),
+      product: prod,
+      units,
+      factor: f,
+      unitLabel: f === 1 ? null : (u?.name ?? uu.name),
+      count: type === 'count' ? String(u?.factor ?? 1) : '1',
+      price: unitPrice(type, base, { ...uu, sale_price: u?.sale_price ?? uu.sale_price }),
+      discount: '',
+      lot_no: p?.scan?.batch ?? '',
+      expiry_date: p?.scan?.expiry ?? '',
+      lot_id:
+        type === 'count' || type === 'issue' || type === 'return_out'
+          ? (p?.lot?.lot_id ?? null)
+          : null,
+      system: Number(prod.stock ?? prod.available ?? 0),
+      // Tovar shu omborda qaysi polkada turgani ma'lum bo'lsa — o'sha taklif qilinadi.
+      location_id: usesLocation ? (prod.location?.id ?? null) : null,
+      codes,
+    };
+  };
 
   const add = (p: Picked) => {
     const prod = p.product;
-    const f = p.unit?.factor ?? 1;
-    setLines((cur) => {
-      const i = cur.findIndex((l) => l.product.id === prod.id && l.factor === f && !p.scan?.batch);
-      if (i >= 0 && type !== 'count') {
-        const c = [...cur];
-        c[i] = { ...c[i]!, count: String(parseNum(c[i]!.count) + 1) };
-        return c;
+    const cur = linesRef.current;
+    const mk = p.marking ?? null;
+    if (mk) {
+      if (cur.some((l) => l.codes.some((c) => c.key === mk.code || c.raw === mk.raw))) {
+        toast.warning('Bu dona allaqachon skanerlangan');
+        return;
       }
-      if (i >= 0) return cur;
-      return [
-        ...cur,
-        {
-          key: uid(),
-          product: prod,
-          units: unitsOf(prod),
-          factor: f,
-          unitLabel: p.unit?.name ?? null,
-          count: type === 'count' ? '' : '1',
-          price: String(Math.round(defaultPrice(type, prod, priceType) * f * 100) / 100),
-          discount: '',
-          lot_no: p.scan?.batch ?? '',
-          expiry_date: p.scan?.expiry ?? '',
-          lot_id:
-            type === 'count' || type === 'issue' || type === 'return_out'
-              ? (p.lot?.lot_id ?? null)
-              : null,
-          system: Number(prod.stock ?? prod.available ?? 0),
-        },
-      ];
-    });
+      if (INCOMING.includes(type) && mk.status === 'in_stock') {
+        toast.error('Bu kod allaqachon omborda — boshqa donani skanerlang');
+        return;
+      }
+      if (OUTGOING.includes(type) && (mk.status === 'sold' || mk.status === 'written_off')) {
+        toast.error(
+          mk.status === 'sold' ? 'Bu dona allaqachon sotilgan' : 'Bu dona hisobdan chiqarilgan',
+        );
+        return;
+      }
+      const entry: Mark = { raw: mk.raw, key: mk.code };
+      // Miqdori yozilgan, kodlari to'liq emas — kod o'sha sanalgan donaga yoziladi.
+      const hole = cur.findIndex((l) => l.product.id === prod.id && l.codes.length < baseQty(l));
+      if (hole >= 0) {
+        setLines(cur.map((l, j) => (j === hole ? { ...l, codes: [...l.codes, entry] } : l)));
+        return;
+      }
+      const j = cur.findIndex((l) => l.product.id === prod.id && l.factor === 1);
+      if (j >= 0) {
+        setLines(
+          cur.map((l, k) =>
+            k === j
+              ? { ...l, count: String(parseNum(l.count) + 1), codes: [...l.codes, entry] }
+              : l,
+          ),
+        );
+        return;
+      }
+      setLines([...cur, newLine(prod, null, p, [entry])]);
+      return;
+    }
+    const f = p.unit?.factor ?? 1;
+    if (type === 'count') {
+      // Sanoq: har skanerlash +1 dona (quti kodi — +N dona). Bir tovar — bitta qator.
+      const i = cur.findIndex((l) => l.product.id === prod.id);
+      if (i >= 0) {
+        setLines(
+          cur.map((l, k) =>
+            k === i ? { ...l, count: String(parseNum(l.count) + f / l.factor) } : l,
+          ),
+        );
+        return;
+      }
+      setLines([...cur, newLine(prod, p.unit, p, [])]);
+      return;
+    }
+    const i = cur.findIndex((l) => l.product.id === prod.id && l.factor === f && !p.scan?.batch);
+    if (i >= 0) {
+      setLines(cur.map((l, k) => (k === i ? { ...l, count: String(parseNum(l.count) + 1) } : l)));
+      return;
+    }
+    setLines([...cur, newLine(prod, p.unit, p, [])]);
   };
   const upd = (k: string, patch: Partial<L>) =>
     setLines((c) => c.map((l) => (l.key === k ? { ...l, ...patch } : l)));
 
-  // Inventarizatsiya: ombordagi hamma qoldiqni ro'yxatga yuklash.
+  // Inventarizatsiya: ombordagi (yoki tanlangan polkadagi) qoldiqni ro'yxatga yuklash.
   const loadAll = async () => {
     if (!warehouse) return;
-    const r = await http.get<{ items: Row[] }>('/stock', { warehouse_id: warehouse, limit: 5000 });
+    const r = await http.get<{ items: Row[] }>('/stock', {
+      warehouse_id: warehouse,
+      location_id: defaultLoc || undefined,
+      limit: 5000,
+    });
     setLines(
-      r.items.map((s) => ({
-        key: uid(),
-        product: {
+      r.items.map((s) => {
+        const product = {
           id: s.product_id,
           name: s.product_name,
           sku: s.sku,
+          barcode: s.barcode ?? null,
           base_unit: s.base_unit,
-          units: [],
+          track_lots: !!s.track_lots,
+          marking_required: !!s.marking_required,
+          units: s.units ?? [],
           image: s.image ?? null,
-        } as unknown as Product,
-        units: [{ name: unit(s.base_unit), factor: 1 }],
-        factor: 1,
-        unitLabel: null,
-        count: '',
-        price: '0',
-        discount: '',
-        lot_no: '',
-        expiry_date: '',
-        lot_id: null,
-        system: Number(s.qty),
-      })),
+          location: s.location_id ? { id: s.location_id, code: s.location_code } : null,
+        } as unknown as Product;
+        return {
+          key: uid(),
+          product,
+          units: unitsOf(product),
+          factor: 1,
+          unitLabel: null,
+          count: '',
+          price: '0',
+          discount: '',
+          lot_no: '',
+          expiry_date: '',
+          lot_id: null,
+          system: Number(s.qty),
+          location_id: s.location_id ?? null,
+          codes: [],
+        };
+      }),
     );
-    toast.success(`${r.items.length} ta mahsulot yuklandi`);
+    toast.success(
+      `${r.items.length} ta mahsulot yuklandi${defaultLoc ? ` (polka ${locCode(defaultLoc)})` : ''}`,
+    );
   };
 
   const total = useMemo(
@@ -251,7 +379,7 @@ export function DocEditor({
       .filter((l) => (type === 'count' ? l.count.trim() !== '' : parseNum(l.count) > 0))
       .map((l) => ({
         product_id: l.product.id,
-        quantity: Math.round(parseNum(l.count) * l.factor * 1000) / 1000,
+        quantity: baseQty(l),
         price: PRICED.includes(type)
           ? Math.round((parseNum(l.price) / l.factor) * 10000) / 10000
           : undefined,
@@ -261,6 +389,8 @@ export function DocEditor({
         lot_id: l.lot_id,
         lot_no: l.lot_no || null,
         expiry_date: l.expiry_date || null,
+        location_id: usesLocation ? l.location_id || defaultLoc || null : undefined,
+        marking_codes: l.codes.length ? l.codes.map((c) => c.raw) : undefined,
       })),
   });
 
@@ -288,6 +418,26 @@ export function DocEditor({
     },
   });
 
+  const addShelf = useMutation({
+    mutationFn: (code: string) =>
+      http.post<{ created: number }>(`/warehouses/${warehouse}/locations`, { code }),
+    onSuccess: async (_r, code) => {
+      await qc.invalidateQueries({ queryKey: ['locations', warehouse] });
+      const fresh = await qc.fetchQuery({
+        queryKey: ['locations', warehouse],
+        queryFn: () => http.get<Row[]>(`/warehouses/${warehouse}/locations`),
+      });
+      const made = fresh.find((l) => String(l.code).toUpperCase() === code.toUpperCase());
+      if (made) setDefaultLoc(made.id);
+      toast.success(`Polka ${code} qo‘shildi`);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const promptShelf = () => {
+    const code = window.prompt('Yangi polka kodi (masalan, A7):')?.trim().toUpperCase();
+    if (code) addShelf.mutate(code);
+  };
+
   const invalid =
     !warehouse ||
     lines.length === 0 ||
@@ -298,6 +448,8 @@ export function DocEditor({
 
   const showLot = type === 'receipt' || type === 'opening';
   const otherWh = whs.list.filter((w) => w.id !== warehouse);
+  const markLine = lines.find((l) => l.key === codesFor) ?? null;
+  const counted = lines.filter((l) => l.count.trim() !== '').length;
 
   return (
     <Modal
@@ -325,7 +477,7 @@ export function DocEditor({
     >
       <div className="grid gap-3 md:grid-cols-4">
         <Field label={type === 'transfer' ? 'Qaysi ombordan' : 'Ombor'}>
-          <Select value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>
+          <Select value={warehouse} onChange={(e) => chooseWarehouse(e.target.value)}>
             <option value="">—</option>
             {whs.list.map((w) => (
               <option key={w.id} value={w.id}>
@@ -334,6 +486,40 @@ export function DocEditor({
             ))}
           </Select>
         </Field>
+        {usesLocation && warehouse && (
+          <Field
+            label={type === 'count' ? 'Polka (sanaladigan joy)' : 'Polka (hamma tovar uchun)'}
+            hint={
+              type === 'count'
+                ? 'Tanlansa — faqat shu polkadagi tovarlar yuklanadi'
+                : 'Qatorda alohida tanlanmasa — shu polka'
+            }
+          >
+            <div className="flex gap-1">
+              <Select value={defaultLoc} onChange={(e) => setDefaultLoc(e.target.value)}>
+                <option value="">{type === 'count' ? 'Butun ombor' : '— ko‘rsatilmagan'}</option>
+                {locations.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.code}
+                    {l.name ? ` — ${l.name}` : ''}
+                  </option>
+                ))}
+              </Select>
+              {(can('docs.receipt') || can('warehouses.manage')) && (
+                <Button
+                  size="icon"
+                  variant="outline"
+                  className="h-9 w-9 shrink-0"
+                  title="Yangi polka"
+                  disabled={addShelf.isPending}
+                  onClick={promptShelf}
+                >
+                  <Plus className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+          </Field>
+        )}
         {type === 'transfer' && (
           <>
             <Field label="Qaysi omborga">
@@ -449,11 +635,13 @@ export function DocEditor({
           warehouseId={warehouse || undefined}
           className="min-w-[320px] flex-1"
           scanPriority={10}
+          placeholder="Mahsulot: nomi, SKU, shtrix-kod — quti kodi (ena) yoki markirovka ham bo‘ladi…"
         />
         {type === 'count' && (
           <>
             <Button variant="outline" onClick={() => void loadAll()} disabled={!warehouse}>
-              <Download className="h-4 w-4" /> Ombordagi hammasini yuklash
+              <Download className="h-4 w-4" />{' '}
+              {defaultLoc ? `Polka ${locCode(defaultLoc)} ro‘yxati` : 'Ombordagi hammasini yuklash'}
             </Button>
             <label className="flex items-center gap-1 text-sm">
               <input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} />{' '}
@@ -462,6 +650,20 @@ export function DocEditor({
           </>
         )}
       </div>
+
+      {type === 'count' && lines.length > 0 && (
+        <div className="flex items-center gap-3 text-sm">
+          <div className="bg-muted h-2 flex-1 overflow-hidden rounded-full">
+            <div
+              className="h-full bg-emerald-500 transition-all"
+              style={{ width: `${Math.round((counted / lines.length) * 100)}%` }}
+            />
+          </div>
+          <span className="tabular-nums">
+            Sanaldi: {counted}/{lines.length}
+          </span>
+        </div>
+      )}
 
       {lines.length > 0 && (
         <Table className="mt-2">
@@ -479,6 +681,7 @@ export function DocEditor({
               )}
               {type === 'sale' && <Th right>Chegirma</Th>}
               {showLot && <Th>Partiya / muddat</Th>}
+              {usesLocation && <Th>Polka</Th>}
               {PRICED.includes(type) && <Th right>Summa</Th>}
               {type === 'count' && !blind && <Th right>Farq</Th>}
               <Th />
@@ -486,8 +689,10 @@ export function DocEditor({
           </thead>
           <tbody className="divide-y">
             {lines.map((l) => {
-              const diff =
-                l.count.trim() === '' ? null : parseNum(l.count) * l.factor - (l.system ?? 0);
+              const diff = l.count.trim() === '' ? null : baseQty(l) - (l.system ?? 0);
+              const needCodes = !!l.product.marking_required && INCOMING.includes(type);
+              const showCodes = needCodes || l.codes.length > 0;
+              const q = baseQty(l);
               return (
                 <tr key={l.key}>
                   <Td>
@@ -499,7 +704,22 @@ export function DocEditor({
                         <div className="text-muted-foreground text-xs">
                           {l.product.sku}
                           {l.product.track_lots ? ' · partiyali' : ''}
+                          {l.factor !== 1 ? ` · 1 ${l.unitLabel} = ${qty(l.factor)} dona` : ''}
                         </div>
+                        {showCodes && (
+                          <button
+                            type="button"
+                            onClick={() => setCodesFor(l.key)}
+                            className={cn(
+                              'mt-0.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium',
+                              l.codes.length >= q && q > 0
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+                            )}
+                          >
+                            <QrCode className="h-3 w-3" /> markirovka {l.codes.length}/{qty(q)}
+                          </button>
+                        )}
                       </div>
                     </div>
                   </Td>
@@ -508,6 +728,7 @@ export function DocEditor({
                     <NumInput
                       className="h-8"
                       value={l.count}
+                      placeholder={type === 'count' ? '—' : undefined}
                       onChange={(e) => upd(l.key, { count: e.target.value })}
                     />
                   </Td>
@@ -522,9 +743,7 @@ export function DocEditor({
                           upd(l.key, {
                             factor: f,
                             unitLabel: f === 1 ? null : u.name,
-                            price: String(
-                              Math.round((parseNum(l.price) / l.factor) * f * 100) / 100,
-                            ),
+                            price: unitPrice(type, l, u),
                           });
                         }}
                       >
@@ -581,6 +800,24 @@ export function DocEditor({
                       </div>
                     </Td>
                   )}
+                  {usesLocation && (
+                    <Td className="w-32">
+                      <Select
+                        className="h-8"
+                        value={l.location_id ?? ''}
+                        onChange={(e) => upd(l.key, { location_id: e.target.value || null })}
+                      >
+                        <option value="">
+                          {defaultLoc ? `${locCode(defaultLoc)} (umumiy)` : '—'}
+                        </option>
+                        {locations.map((x) => (
+                          <option key={x.id} value={x.id}>
+                            {x.code}
+                          </option>
+                        ))}
+                      </Select>
+                    </Td>
+                  )}
                   {PRICED.includes(type) && (
                     <Td right className="font-medium">
                       {fmt(
@@ -632,10 +869,105 @@ export function DocEditor({
       )}
       {type === 'count' && (
         <p className="text-muted-foreground text-xs">
-          Sanalmagan (bo‘sh) qatorlar o‘zgarmaydi. Farq o‘tkazishda HOZIRGI qoldiqqa nisbatan
-          hisoblanadi.
+          Skanerlash — har safar +1 (quti kodi — ichidagi dona soni). Sanalmagan (bo‘sh) qatorlar
+          o‘zgarmaydi. Farq o‘tkazishda HOZIRGI qoldiqqa nisbatan hisoblanadi.
         </p>
       )}
+
+      <CodesDialog
+        line={markLine}
+        onClose={() => setCodesFor(null)}
+        onChange={(codes) => markLine && upd(markLine.key, { codes })}
+        taken={(raw) =>
+          lines.some((l) => l.key !== markLine?.key && l.codes.some((c) => c.raw === raw))
+        }
+      />
+    </Modal>
+  );
+}
+
+/** Qatordagi markirovka kodlari: ro'yxat, o'chirish, qo'lda/joylab (paste) qo'shish. */
+function CodesDialog({
+  line,
+  onClose,
+  onChange,
+  taken,
+}: {
+  line: L | null;
+  onClose: () => void;
+  onChange: (codes: Mark[]) => void;
+  taken: (raw: string) => boolean;
+}) {
+  const [text, setText] = useState('');
+  useEffect(() => setText(''), [line?.key]);
+  if (!line) return null;
+  const q = baseQty(line);
+  const addPasted = () => {
+    const have = new Set(line.codes.map((c) => c.raw));
+    const fresh: Mark[] = [];
+    let skipped = 0;
+    for (const raw of text.split(/\r?\n/).map((s) => s.trim())) {
+      if (raw.length < 8) continue;
+      if (have.has(raw) || taken(raw)) {
+        skipped++;
+        continue;
+      }
+      have.add(raw);
+      fresh.push({ raw, key: raw });
+    }
+    if (fresh.length) onChange([...line.codes, ...fresh]);
+    if (skipped) toast.warning(`${skipped} ta takror kod o‘tkazib yuborildi`);
+    setText('');
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Markirovka — ${line.product.name}`}
+      footer={
+        <Button variant="outline" onClick={onClose}>
+          Tayyor
+        </Button>
+      }
+    >
+      <p className="text-muted-foreground text-sm">
+        Har donaning DataMatrix kodi. Skaner bilan skanerlang (shu oyna ochiq turganda ham) yoki
+        kodlarni quyiga joylang — har qatorda bitta. Miqdor: {qty(q)}, kod: {line.codes.length}.
+      </p>
+      <div className="max-h-64 overflow-auto rounded-md border">
+        {line.codes.length === 0 ? (
+          <div className="text-muted-foreground p-3 text-sm">Hali kod yo‘q</div>
+        ) : (
+          line.codes.map((c, i) => (
+            <div key={c.raw} className="flex items-center gap-2 border-b px-3 py-1.5 last:border-0">
+              <span className="text-muted-foreground w-8 text-xs tabular-nums">{i + 1}.</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-xs" title={c.raw}>
+                {c.raw.replace(/\u001d/g, '␝')}
+              </span>
+              <button
+                type="button"
+                className="text-muted-foreground hover:text-rose-600"
+                title="Olib tashlash"
+                onClick={() => onChange(line.codes.filter((x) => x.raw !== c.raw))}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={4}
+        placeholder="0104780000000017215abc…  (har qatorda bitta kod)"
+        className="bg-background w-full rounded-md border p-2 font-mono text-xs"
+      />
+      <div className="flex justify-end">
+        <Button variant="secondary" disabled={!text.trim()} onClick={addPasted}>
+          Kodlarni qo‘shish
+        </Button>
+      </div>
     </Modal>
   );
 }

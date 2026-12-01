@@ -33,6 +33,11 @@ import { radius, space, useTheme } from '../../src/ui/theme';
 import { useToast } from '../../src/ui/toast';
 
 const UNITS = ['pcs', 'kg', 'l', 'm', 'box', 'pack', 'g', 'ml', 'm2', 'set'] as const;
+const PACK_NAMES = ['quti', 'blok', 'pachka', 'karobka', 'upakovka'];
+
+/** Qadoq (ena) qatori formada — matn ko'rinishida (kiritish qulay bo'lsin). */
+type PackRow = { name: string; factor: string; barcode: string; sale_price: string };
+const emptyPack = (): PackRow => ({ name: 'quti', factor: '', barcode: '', sale_price: '' });
 
 export default function ProductEdit() {
   const { c } = useTheme();
@@ -45,6 +50,8 @@ export default function ProductEdit() {
     barcode?: string;
     name?: string;
     returnTo?: string;
+    /** Skanerlangan DataMatrix'dan kelgan — markirovkali mahsulot */
+    marking?: string;
   }>();
   const editing = !!params.id;
   const existing = useProduct(params.id);
@@ -72,10 +79,16 @@ export default function ProductEdit() {
     purchase_price: '',
     wholesale_price: '',
     min_qty: '',
-    track_lots: false,
+    track_lots: params.marking === '1',
+    marking_required: params.marking === '1',
     is_active: true,
   });
   const set = (k: keyof typeof f) => (v: string | boolean) => setF((s) => ({ ...s, [k]: v }));
+  const [packs, setPacks] = useState<PackRow[]>([]);
+  const setPack = (i: number, patch: Partial<PackRow>) =>
+    setPacks((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  // Skaner natijasi qaysi maydonga: mahsulot (bola) yoki qadoq (ena) kodi
+  const scanTarget = useRef<'product' | number>('product');
 
   useEffect(() => {
     const p = existing.data;
@@ -90,13 +103,27 @@ export default function ProductEdit() {
       wholesale_price: p.wholesale_price ? String(Number(p.wholesale_price)) : '',
       min_qty: p.min_qty != null ? String(Number(p.min_qty)) : '',
       track_lots: p.track_lots,
+      marking_required: !!p.marking_required,
       is_active: p.is_active,
     });
+    setPacks(
+      (p.units ?? []).map((u) => ({
+        name: u.name,
+        factor: String(Number(u.factor)),
+        barcode: u.barcode ?? '',
+        sale_price: u.sale_price != null ? String(Number(u.sale_price)) : '',
+      })),
+    );
   }, [existing.data]);
 
   // Modal skanerdan shtrix-kod
   useEffect(() => {
-    listenScan((code) => setF((s) => ({ ...s, barcode: code })));
+    listenScan((code) => {
+      const t = scanTarget.current;
+      if (t === 'product') setF((s) => ({ ...s, barcode: code }));
+      else setPacks((xs) => xs.map((x, j) => (j === t ? { ...x, barcode: code } : x)));
+      scanTarget.current = 'product';
+    });
     return () => listenScan(null);
   }, []);
 
@@ -121,7 +148,17 @@ export default function ProductEdit() {
         wholesale_price: f.wholesale_price.trim() ? parseNum(f.wholesale_price) : null,
         min_qty: f.min_qty.trim() ? parseNum(f.min_qty) : null,
         track_lots: f.track_lots,
+        marking_required: f.marking_required,
         is_active: f.is_active,
+        // Ena (quti): ichida nechta dona, o'z kodi va narxi. Faqat to'liq to'ldirilganlari.
+        units: packs
+          .filter((u) => u.name.trim() && parseNum(u.factor) > 1)
+          .map((u) => ({
+            name: u.name.trim(),
+            factor: parseNum(u.factor),
+            barcode: u.barcode.trim() || null,
+            sale_price: u.sale_price.trim() ? parseNum(u.sale_price) : null,
+          })),
       };
       if (f.sku.trim()) body.sku = f.sku.trim();
       // Tannarxni ko'rmaydigan xodim uni (ko'rmagan holda) 0 qilib yubormasin.
@@ -161,8 +198,8 @@ export default function ProductEdit() {
     const left = Math.max(1, 6 - photos.length);
     const got =
       src === 'camera'
-        ? await cap.fromCamera(left, f.name || 'Yangi mahsulot')
-        : await cap.fromGallery(left);
+        ? await cap.fromCamera(left, f.name || 'Yangi mahsulot', { whiteBg: true })
+        : await cap.fromGallery(left, { whiteBg: true });
     setPhotos((x) => [...x, ...got].slice(0, 6));
   };
 
@@ -315,7 +352,10 @@ export default function ProductEdit() {
                   name="barcode-outline"
                   label="Skanerlash"
                   color={c.primary}
-                  onPress={() => router.push({ pathname: '/scanner', params: { mode: 'return' } })}
+                  onPress={() => {
+                    scanTarget.current = 'product';
+                    router.push({ pathname: '/scanner', params: { mode: 'return' } });
+                  }}
                 />
               }
             />
@@ -383,6 +423,133 @@ export default function ProductEdit() {
               placeholder="Masalan: 10"
               hint="Shundan kam qolsa — “Kam qolgan” ro‘yxatiga tushadi"
             />
+          </Card>
+
+          <View>
+            <SectionTitle
+              title="Qadoq (ena-bola)"
+              right={
+                packs.length < 3 ? (
+                  <Touch onPress={() => setPacks((x) => [...x, emptyPack()])}>
+                    <T v="caption" color={c.primary} style={{ fontWeight: '700' }}>
+                      + Qadoq qo‘shish
+                    </T>
+                  </Touch>
+                ) : undefined
+              }
+            />
+            <Card style={{ gap: space.md }}>
+              <T v="caption" muted>
+                Bola — dona (yuqoridagi shtrix-kod, donalab sotiladi). Ena — original quti: ichida
+                nechta dona va qutining o‘z kodi. Kirim va sotuvda quti kodi skanerlansa — butun
+                quti qo‘shiladi.
+              </T>
+              {packs.length === 0 && (
+                <Button
+                  title="Quti qo‘shish (masalan, 1 quti = 15 dona)"
+                  variant="secondary"
+                  icon="cube-outline"
+                  onPress={() => setPacks([emptyPack()])}
+                />
+              )}
+              {packs.map((u, i) => (
+                <View
+                  key={i}
+                  style={{
+                    gap: space.sm,
+                    paddingTop: i ? space.md : 0,
+                    borderTopWidth: i ? 1 : 0,
+                    borderTopColor: c.border,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {PACK_NAMES.map((n) => (
+                      <Chip
+                        key={n}
+                        label={n}
+                        active={u.name === n}
+                        onPress={() => setPack(i, { name: n })}
+                      />
+                    ))}
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: space.md }}>
+                    <Field
+                      style={{ flex: 1 }}
+                      label={`1 ${u.name || 'qadoq'} ichida (${UNIT[f.base_unit] ?? f.base_unit})`}
+                      value={u.factor}
+                      onChangeText={(v) => setPack(i, { factor: v.replace(/[^0-9.,]/g, '') })}
+                      keyboardType="decimal-pad"
+                      placeholder="15"
+                      error={u.factor && !(parseNum(u.factor) > 1) ? '1 dan katta bo‘lsin' : null}
+                    />
+                    <Field
+                      style={{ flex: 1 }}
+                      label={`${u.name || 'Qadoq'} narxi`}
+                      value={u.sale_price}
+                      onChangeText={(v) => setPack(i, { sale_price: v.replace(/[^0-9.,]/g, '') })}
+                      keyboardType="decimal-pad"
+                      placeholder={
+                        parseNum(f.sale_price) > 0 && parseNum(u.factor) > 1
+                          ? String(parseNum(f.sale_price) * parseNum(u.factor))
+                          : 'avtomatik'
+                      }
+                    />
+                  </View>
+                  <Field
+                    label={`${u.name || 'Qadoq'} kodi (shtrix-kod / QR)`}
+                    value={u.barcode}
+                    onChangeText={(v) => setPack(i, { barcode: v })}
+                    placeholder="Quti ustidagi katta kodni skanerlang"
+                    right={
+                      <View style={{ flexDirection: 'row' }}>
+                        <IconButton
+                          name="barcode-outline"
+                          label="Qadoq kodini skanerlash"
+                          color={c.primary}
+                          onPress={() => {
+                            scanTarget.current = i;
+                            router.push({ pathname: '/scanner', params: { mode: 'return' } });
+                          }}
+                        />
+                        <IconButton
+                          name="trash-outline"
+                          label="Qadoqni olib tashlash"
+                          color={c.danger}
+                          onPress={() => setPacks((x) => x.filter((_, j) => j !== i))}
+                        />
+                      </View>
+                    }
+                  />
+                </View>
+              ))}
+            </Card>
+          </View>
+
+          <Card padded={false}>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                padding: space.lg,
+                gap: space.md,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <T v="bodyStrong">Markirovka (DataMatrix)</T>
+                <T v="caption" muted>
+                  Dori, tamaki, ichimlik — har dona kodi kirimda va sotuvda skanerlanadi
+                </T>
+              </View>
+              <Switch
+                value={f.marking_required}
+                onValueChange={(v) => {
+                  set('marking_required')(v);
+                  // Markirovkali dorida partiya/muddat ham kerak
+                  if (v) set('track_lots')(true);
+                }}
+                trackColor={{ true: c.primary, false: c.borderStrong }}
+              />
+            </View>
           </Card>
 
           <Card padded={false}>

@@ -12,21 +12,38 @@ import { Thumb } from './media';
 
 export type Picked = {
   product: Product;
-  unit: { name: string; factor: number } | null;
+  /** Qadoq (ena) kodi skanerlansa — quti/blok; sale_price — quti narxi (bo'lsa) */
+  unit: { name: string; factor: number; sale_price?: number | null } | null;
   lot: { lot_id: string; lot_no: string; expiry_date: string | null } | null;
-  scan?: { expiry: string | null; batch: string | null };
+  scan?: { expiry: string | null; batch: string | null; serial?: string | null };
+  /** Markirovka (DataMatrix) kodi: raw — skanerdan kelgan satr, status — reestrdagi holati */
+  marking?: { raw: string; code: string; status: string } | null;
 };
+
+/** Bo'shliqsiz, ichida 6+ raqam ketma-ket — shtrix-kod/GS1/markirovka (mahsulot nomi emas). */
+export function looksLikeCode(t: string): boolean {
+  return /^\d{6,}$/.test(t) || t.includes('\u001d') || (/^\S{8,}$/.test(t) && /\d{6,}/.test(t));
+}
 
 /** Skaner/qo'lda kiritilgan kod → mahsulot (shtrix-kod, qadoq kodi, GS1, SKU). */
 export async function lookupCode(code: string, warehouseId?: string): Promise<Picked | null> {
   try {
     const r = await http.get<{
       product: Product;
-      unit: { name: string; factor: number } | null;
+      unit: Picked['unit'];
       lot: Picked['lot'];
       scan: Picked['scan'];
+      marking: { code: string; status: string } | null;
     }>('/products/lookup', { code, warehouse_id: warehouseId });
-    return { product: r.product, unit: r.unit, lot: r.lot, scan: r.scan };
+    return {
+      product: r.product,
+      unit: r.unit,
+      lot: r.lot,
+      scan: r.scan,
+      marking: r.marking
+        ? { raw: code.trim(), code: r.marking.code, status: r.marking.status }
+        : null,
+    };
   } catch (e) {
     toast.error((e as Error).message);
     return null;
@@ -112,7 +129,9 @@ export function ProductPicker({
               setHi((h) => Math.max(0, h - 1));
             } else if (e.key === 'Enter' && term) {
               e.preventDefault();
-              if (items[hi] && !/^\d{6,}$/.test(term)) choose(items[hi]!);
+              // Kodga o'xshasa (shtrix-kod, quti kodi, DataMatrix markirovka) — ro'yxatdan
+              // tanlanmaydi: kod sifatida qidiriladi (aks holda markirovka kodi yo'qoladi).
+              if (items[hi] && !looksLikeCode(term)) choose(items[hi]!);
               else void pickCode(term);
             } else if (e.key === 'Escape') {
               setQ('');

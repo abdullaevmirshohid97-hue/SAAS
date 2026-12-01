@@ -4,7 +4,8 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, AppState, Linking, StyleSheet, View } from 'react-native';
 
-import { Button, T, Touch } from './kit';
+import { Button, Field, T, Touch } from './kit';
+import { Sheet } from './sheet';
 import { radius, useTheme } from './theme';
 
 // =============================================================================
@@ -43,6 +44,9 @@ export function Scanner({
   const { c } = useTheme();
   const [perm, request] = useCameraPermissions();
   const [torch, setTorch] = useState(false);
+  // Kod o'qilmasa (yirtilgan yorliq) yoki skaner-qurolsiz — qo'lda kiritish/joylash.
+  const [manual, setManual] = useState(false);
+  const [typed, setTyped] = useState('');
   const [appActive, setAppActive] = useState(true);
   const [focused, setFocused] = useState(true);
   useFocusEffect(
@@ -61,7 +65,7 @@ export function Scanner({
 
   const onScan = (r: BarcodeScanningResult) => {
     const code = (r.data ?? '').trim();
-    if (!code || paused) return;
+    if (!code || paused || manual) return;
     const now = Date.now();
     if (code === last.current.code && now - last.current.at < 1500) return;
     last.current = { code, at: now };
@@ -115,7 +119,7 @@ export function Scanner({
           facing="back"
           enableTorch={torch}
           barcodeScannerSettings={{ barcodeTypes: [...TYPES] }}
-          onBarcodeScanned={paused ? undefined : onScan}
+          onBarcodeScanned={paused || manual ? undefined : onScan}
         />
       )}
       <View
@@ -167,6 +171,22 @@ export function Scanner({
         </View>
         <Touch
           haptic
+          onPress={() => setManual(true)}
+          accessibilityLabel="Kodni qo‘lda kiritish"
+          style={{
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: 'rgba(0,0,0,0.45)',
+            marginRight: 8,
+          }}
+        >
+          <Ionicons name="keypad-outline" size={19} color="#fff" />
+        </Touch>
+        <Touch
+          haptic
           onPress={() => setTorch((t) => !t)}
           accessibilityLabel="Chiroq"
           style={{
@@ -185,6 +205,32 @@ export function Scanner({
           />
         </Touch>
       </View>
+      <Sheet open={manual} onClose={() => setManual(false)} title="Kodni kiritish">
+        <View style={{ padding: 16, gap: 12 }}>
+          <Field
+            value={typed}
+            onChangeText={setTyped}
+            placeholder="Shtrix-kod, SKU yoki markirovka kodi"
+            autoCapitalize="characters"
+            autoFocus
+            onSubmitEditing={() => {
+              if (typed.trim()) onCode(typed.trim());
+              setTyped('');
+              setManual(false);
+            }}
+          />
+          <Button
+            title="Qo‘shish"
+            icon="checkmark"
+            disabled={!typed.trim()}
+            onPress={() => {
+              onCode(typed.trim());
+              setTyped('');
+              setManual(false);
+            }}
+          />
+        </View>
+      </Sheet>
     </View>
   );
 }

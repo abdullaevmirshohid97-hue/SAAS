@@ -79,6 +79,15 @@ export const STATUS: Record<
   cancelled: { label: 'Bekor', tone: 'danger' },
 };
 
+/**
+ * Telefon vaqti bo'yicha sana "YYYY-MM-DD". toISOString() UTC beradi — Toshkentda
+ * (UTC+5) tungi 00:00–05:00 oralig'ida kechagi kun chiqib qolardi.
+ */
+export function localDay(d: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 const MONTHS = ['yan', 'fev', 'mar', 'apr', 'may', 'iyn', 'iyl', 'avg', 'sen', 'okt', 'noy', 'dek'];
 
 /** "2026-11-30" → "30-noy" (bu yil) / "30-noy 2025". */
@@ -99,7 +108,7 @@ export function ago(ts: number | string | null | undefined): string {
   if (s < 3600) return `${Math.round(s / 60)} daq oldin`;
   if (s < 86_400) return `${Math.round(s / 3600)} soat oldin`;
   if (s < 2 * 86_400) return 'kecha';
-  return day(new Date(t).toISOString());
+  return day(localDay(new Date(t)));
 }
 
 export function bytes(n: number): string {

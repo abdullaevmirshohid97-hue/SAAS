@@ -1,0 +1,7 @@
+{
+  "name": "clary-bg",
+  "platforms": ["android"],
+  "android": {
+    "modules": ["uz.clary.bg.ClaryBgModule"]
+  }
+}

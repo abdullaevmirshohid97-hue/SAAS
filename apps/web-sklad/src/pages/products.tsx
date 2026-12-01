@@ -197,6 +197,7 @@ export default function ProductsPage() {
                                 : ''}
                             </div>
                             {p.track_lots && <Badge variant="info">partiyali</Badge>}
+                            {p.marking_required && <Badge variant="info">markirovka</Badge>}
                           </div>
                         </div>
                       </Td>
@@ -290,6 +291,7 @@ const EMPTY = {
   max_qty: '',
   lead_time_days: '',
   track_lots: false,
+  marking_required: false,
   default_supplier_id: null as string | null,
   note: '',
   is_active: true,
@@ -309,7 +311,9 @@ function ProductDialog({
   const editing = !!product?.id;
   const ro = !can('products.manage');
   const [f, setF] = useState({ ...EMPTY });
-  const [units, setUnits] = useState<Array<{ name: string; factor: string; barcode: string }>>([]);
+  const [units, setUnits] = useState<
+    Array<{ name: string; factor: string; barcode: string; sale_price: string }>
+  >([]);
   const [similar, setSimilar] = useState<Row[]>([]);
   const [pending, setPending] = useState<File[]>([]);
   useEffect(() => {
@@ -329,6 +333,7 @@ function ProductDialog({
         name: u.name,
         factor: String(Number(u.factor)),
         barcode: u.barcode ?? '',
+        sale_price: u.sale_price != null ? String(Number(u.sale_price)) : '',
       })),
     );
   }, [product]);
@@ -387,6 +392,7 @@ function ProductDialog({
       max_qty: n(f.max_qty),
       lead_time_days: f.lead_time_days.trim() ? Math.round(parseNum(f.lead_time_days)) : null,
       track_lots: f.track_lots,
+      marking_required: f.marking_required,
       default_supplier_id: f.default_supplier_id,
       note: f.note.trim() || null,
       is_active: f.is_active,
@@ -396,6 +402,7 @@ function ProductDialog({
           name: u.name.trim(),
           factor: parseNum(u.factor),
           barcode: u.barcode.trim() || null,
+          sale_price: u.sale_price.trim() ? parseNum(u.sale_price) : null,
         })),
     };
   };
@@ -579,20 +586,38 @@ function ProductDialog({
           <input type="checkbox" checked={f.track_lots} onChange={set('track_lots')} /> Partiya va
           yaroqlilik muddatini kuzatish (FEFO)
         </label>
+        <label className="flex items-center gap-2 text-sm md:col-span-2">
+          <input
+            type="checkbox"
+            checked={f.marking_required}
+            onChange={(e) =>
+              setF((x) => ({
+                ...x,
+                marking_required: e.target.checked,
+                track_lots: e.target.checked ? true : x.track_lots,
+              }))
+            }
+          />{' '}
+          Markirovka (DataMatrix) — har dona kodi kirim va sotuvda skanerlanadi
+        </label>
         <div className="space-y-2 md:col-span-4">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">Qadoqlar / qo‘shimcha shtrix-kodlar</span>
+            <span className="text-sm font-medium">
+              Qadoq (ena-bola): 1 quti = N dona, qutining o‘z kodi va narxi
+            </span>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => setUnits((u) => [...u, { name: 'quti', factor: '', barcode: '' }])}
+              onClick={() =>
+                setUnits((u) => [...u, { name: 'quti', factor: '', barcode: '', sale_price: '' }])
+              }
             >
               <Plus className="h-4 w-4" /> Qadoq
             </Button>
           </div>
           {units.map((u, i) => (
-            <div key={i} className="grid grid-cols-[1fr_120px_1fr_auto] gap-2">
+            <div key={i} className="grid grid-cols-[1fr_110px_1fr_130px_auto] gap-2">
               <TextInput
                 value={u.name}
                 placeholder="Nomi (quti, blok)"
@@ -609,11 +634,24 @@ function ProductDialog({
               />
               <TextInput
                 value={u.barcode}
-                placeholder="Shtrix-kod"
+                placeholder="Qadoq shtrix-kodi / QR"
                 data-scanner="ignore"
                 onChange={(e) =>
                   setUnits((s) =>
                     s.map((x, j) => (j === i ? { ...x, barcode: e.target.value } : x)),
+                  )
+                }
+              />
+              <NumInput
+                value={u.sale_price}
+                placeholder={
+                  parseNum(f.sale_price) > 0 && parseNum(u.factor) > 1
+                    ? String(parseNum(f.sale_price) * parseNum(u.factor))
+                    : 'Narxi'
+                }
+                onChange={(e) =>
+                  setUnits((s) =>
+                    s.map((x, j) => (j === i ? { ...x, sale_price: e.target.value } : x)),
                   )
                 }
               />

@@ -91,6 +91,38 @@ export default function More() {
           />
         </Card>
 
+        <SectionTitle title="Boshqaruv" />
+        <Card padded={false}>
+          <Row
+            icon="business-outline"
+            title="Omborlar va polkalar"
+            subtitle="Ombor qo‘shish, polkalar (A1, A2 …)"
+            onPress={() => router.push('/warehouses')}
+          />
+          {can('parties.view') && (
+            <>
+              <Divider inset={62} />
+              <Row
+                icon="storefront-outline"
+                title="Yetkazib beruvchilar"
+                subtitle="Anketa, shartnoma, oldi-berdi"
+                onPress={() => router.push('/suppliers')}
+              />
+            </>
+          )}
+          {can('users.manage') && (
+            <>
+              <Divider inset={62} />
+              <Row
+                icon="people-outline"
+                title="Xodimlar va rollar"
+                subtitle="Ega, admin, kassir, ombor xodimi"
+                onPress={() => router.push('/staff')}
+              />
+            </>
+          )}
+        </Card>
+
         <SectionTitle title="Ko‘rinish" />
         <Card style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           {(

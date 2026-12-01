@@ -1,6 +1,7 @@
 # Expo prebuild natijasi — har build'da `expo prebuild --clean` bilan qayta yaratiladi.
-android/
-ios/
+# Faqat ildizdagi prebuild papkalari — modules/*/android (o'z native modulimiz) kuzatiladi.
+/android/
+/ios/
 .expo/
 dist/
 web-build/
