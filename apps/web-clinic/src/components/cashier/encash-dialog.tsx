@@ -19,12 +19,16 @@ import {
 } from '@clary/ui-web';
 
 import { api } from '@/lib/api';
+import { WhatHappens } from './what-happens';
 
 function fmt(n: number) {
   return Number(n ?? 0).toLocaleString('uz-UZ');
 }
 
-const DESTINATIONS = ['Bank', 'Seyf', 'Inkassator', 'Boshqa'];
+// Hisobda inkasatsiya har doim SEYF qoldig'iga tushadi (finance_balances_asof —
+// izohdagi 'inkasatsiya'). Shu sababli standart — Seyf; boshqa manzil tanlansa
+// "nima bo'ladi" oynasi buni ochiq aytadi.
+const DESTINATIONS = ['Seyf', 'Inkassator', 'Bank', 'Boshqa'];
 
 export function EncashDialog({
   onClose,
@@ -32,6 +36,7 @@ export function EncashDialog({
   defaultDestination,
   register,
   availableCash,
+  balances,
 }: {
   onClose: () => void;
   defaultAmount?: number;
@@ -39,12 +44,14 @@ export function EncashDialog({
   register?: string;
   /** Seyfga o'tmagan naqd — ortig'iga ogohlantirish (server qattiq bloklaydi). */
   availableCash?: number;
+  /** Hozirgi qoldiqlar — "nima bo'ladi" oynasi uchun (Kassa overview'dan). */
+  balances?: { cash: number; safe: number };
 }) {
   const qc = useQueryClient();
   const [amount, setAmount] = useState(
     defaultAmount && defaultAmount > 0 ? String(defaultAmount) : '',
   );
-  const [destination, setDestination] = useState(defaultDestination ?? 'Bank');
+  const [destination, setDestination] = useState(defaultDestination ?? 'Seyf');
   const [notes, setNotes] = useState('');
   const [pin, setPin] = useState('');
 
@@ -78,11 +85,11 @@ export function EncashDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Banknote className="h-5 w-5 text-amber-600" />
-            Inkasatsiya (pulni olib chiqish)
+            Naqdni seyfga o'tkazish (inkasatsiya)
           </DialogTitle>
           <DialogDescription>
-            Kassadagi naqd pulni bank yoki seyfga o'tkazish. Bu amal smena yopilganda kutilgan kassa
-            qoldigini kamaytiradi.
+            Pul klinikadan chiqmaydi — faqat joyi o'zgaradi: kassadan seyfga. Smena yopilganda
+            kutilgan kassa qoldig'i shuncha kamayadi.
           </DialogDescription>
         </DialogHeader>
 
@@ -156,12 +163,44 @@ export function EncashDialog({
           </div>
         </div>
 
+        <WhatHappens
+          changes={
+            balances && amountNum > 0
+              ? [
+                  {
+                    label: 'Kassada (naqd)',
+                    before: balances.cash,
+                    after: balances.cash - amountNum,
+                  },
+                  { label: 'Seyfda', before: balances.safe, after: balances.safe + amountNum },
+                ]
+              : []
+          }
+          notes={[
+            <>
+              Tushum va foyda <b>o'zgarmaydi</b> — bu xarajat emas, pul joyi o'zgaradi.
+            </>,
+            <>
+              Jurnalga «Inkasatsiya: {destination}» yozuvi tushadi, smena Z-hisobotida ko'rinadi.
+            </>,
+            ...(destination !== 'Seyf'
+              ? [
+                  <>
+                    Diqqat: manzil «{destination}» bo'lsa ham hisobda bu pul <b>Seyfda</b> turadi.
+                    Bankka topshirilganini seyfdan chiqim qilib yozing.
+                  </>,
+                ]
+              : []),
+            <>Xato bo'lsa — Jurnaldan sabab yozib bekor qilinadi (Savatchaga tushadi).</>,
+          ]}
+        />
+
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
             Bekor qilish
           </Button>
           <Button onClick={() => mut.mutate()} disabled={!canSubmit || mut.isPending}>
-            O'tkazish
+            {amountNum > 0 ? `${fmt(amountNum)} ni o'tkazish` : "O'tkazish"}
           </Button>
         </DialogFooter>
       </DialogContent>

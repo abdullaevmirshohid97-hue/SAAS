@@ -17,6 +17,7 @@ import { Badge, Card, CardContent, EmptyState, PageHeader, StatCard } from '@cla
 
 import type { CashAuditPeriod } from '@clary/api-client';
 import { api } from '@/lib/api';
+import { PeriodPicker, usePeriod } from '@/components/period/period-picker';
 
 // =============================================================================
 // KASSA AUDITI — /cashier/audit
@@ -123,9 +124,25 @@ export function CashierAuditPage() {
   // Shunda havolani ulashish ham, orqaga qaytish ham to'g'ri ishlaydi.
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'drawer';
-  const setTab = (t: Tab) => setParams(t === 'drawer' ? {} : { tab: t }, { replace: true });
+  const setTab = (t: Tab) =>
+    setParams(
+      (prev) => {
+        const n = new URLSearchParams(prev);
+        if (t === 'drawer') n.delete('tab');
+        else n.set('tab', t);
+        return n;
+      },
+      { replace: true },
+    );
+  // UX reja 3-6: ro'yxatlar tanlangan davr bo'yicha (oylik taqsimot — butun tarix).
+  const period = usePeriod({ defaultPreset: 'cycle_current' });
 
-  const { data, isLoading, isError, error } = useQuery({
+  const {
+    data: raw,
+    isLoading,
+    isError,
+    error,
+  } = useQuery({
     queryKey: ['cashier', 'audit', register],
     queryFn: () => api.cashier.cashAudit(register),
     refetchInterval: 60_000,
@@ -139,7 +156,7 @@ export function CashierAuditPage() {
       </div>
     );
   }
-  if (isError || !data) {
+  if (isError || !raw) {
     // Ruxsat yo'qligi eng ko'p uchraydigan holat — buni alohida, tushunarli
     // qilib ko'rsatamiz (quruq "server xatosi" o'rniga).
     const msg = (error as Error)?.message ?? '';
@@ -167,7 +184,27 @@ export function CashierAuditPage() {
     );
   }
 
-  const t = data.totals;
+  const inPeriod = (iso: string) => {
+    const d = new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' });
+    return d >= period.from && d <= period.to;
+  };
+  const data = {
+    ...raw,
+    safe_in: raw.safe_in.filter((x) => inPeriod(x.date)),
+    safe_out: raw.safe_out.filter((x) => inPeriod(x.date)),
+    settlements: raw.settlements.filter((x) => inPeriod(x.date)),
+    expenses: raw.expenses.filter((x) => inPeriod(x.date)),
+    payouts: raw.payouts.filter((x) => inPeriod(x.date)),
+  };
+  const sum = (xs: Array<{ amount_uzs: number }>) =>
+    xs.reduce((a, x) => a + Number(x.amount_uzs ?? 0), 0);
+  const lastOf = (xs: Array<{ date: string }>) =>
+    xs.length ? xs.reduce((a, x) => (x.date > a.date ? x : a)).date : null;
+  const periodLine = (xs: Array<{ amount_uzs: number; date: string }>, sign: '+' | '−') => {
+    const l = lastOf(xs);
+    return `Davrda (${period.label}): ${sign}${fmt(sum(xs))} so'm · ${xs.length} marta${l ? ` · oxirgisi ${fmtDateTime(l)}` : ''}`;
+  };
+  const t = raw.totals;
   const periods = data.periods;
   const last = periods[periods.length - 1];
   // Nazorat: oxirgi oy qoldig'i jami bilan mos kelishi SHART. Farq bo'lsa —
@@ -205,6 +242,14 @@ export function CashierAuditPage() {
           </div>
         }
       />
+
+      <div className="bg-card rounded-xl border px-3 py-2">
+        <PeriodPicker period={period} showCompare={false} />
+        <p className="text-muted-foreground mt-1 text-xs">
+          Seyf, naqdsiz, rasxot va maosh ro'yxatlari — tanlangan davr bo'yicha. Yuqoridagi qoldiqlar
+          va oylik taqsimot — butun tarix (hozirgi holat).
+        </p>
+      </div>
 
       {/* --- Asosiy raqamlar --- */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -380,7 +425,7 @@ export function CashierAuditPage() {
               <div className="border-b p-3">
                 <div className="text-sm font-semibold">3. Seyfga kirim — qayerdan, qachon, kim</div>
                 <p className="text-muted-foreground mt-0.5 text-xs">
-                  Jami: {fmt(t.safe_in_uzs)} so'm
+                  {periodLine(data.safe_in, '+')} · butun tarix: {fmt(t.safe_in_uzs)}
                 </p>
               </div>
               <div className="max-h-[420px] overflow-y-auto">
@@ -431,7 +476,7 @@ export function CashierAuditPage() {
               <div className="border-b p-3">
                 <div className="text-sm font-semibold">Seyfdan chiqim</div>
                 <p className="text-muted-foreground mt-0.5 text-xs">
-                  Jami: {fmt(t.safe_out_uzs)} so'm
+                  {periodLine(data.safe_out, '−')} · butun tarix: {fmt(t.safe_out_uzs)}
                 </p>
               </div>
               <div className="max-h-[420px] overflow-y-auto">

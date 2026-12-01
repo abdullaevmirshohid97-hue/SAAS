@@ -15,6 +15,7 @@ import { Archive, CreditCard, Landmark, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { api } from '@/lib/api';
+import { WhatHappens } from './what-happens';
 
 // =============================================================================
 // NAQDSIZ TO'LOVDAGI PULNI OLISH — inkasatsiyaning naqdsiz muqobili
@@ -41,11 +42,14 @@ export function SettleBankDialog({
   onClose,
   pendingUzs,
   register,
+  balances,
 }: {
   onClose: () => void;
   /** Bankka o'tmagan summa — ortig'iga ogohlantirish (server qattiq bloklaydi). */
   pendingUzs: number;
   register?: string;
+  /** Hozirgi qoldiqlar — "nima bo'ladi" oynasi uchun (Kassa overview'dan). */
+  balances?: { pending: number; bank: number; safe: number };
 }) {
   const qc = useQueryClient();
   const [destination, setDestination] = useState<'bank' | 'safe'>('bank');
@@ -189,6 +193,33 @@ export function SettleBankDialog({
             <Input value={notes} onChange={(e) => setNotes(e.target.value)} className="mt-1" />
           </div>
         </div>
+
+        <WhatHappens
+          changes={
+            balances && amountNum > 0
+              ? [
+                  {
+                    label: "O'tkazmada (bankka tushmagan)",
+                    before: balances.pending,
+                    after: balances.pending - amountNum,
+                  },
+                  destination === 'safe'
+                    ? { label: 'Seyfda', before: balances.safe, after: balances.safe + amountNum }
+                    : { label: 'Bankda', before: balances.bank, after: balances.bank + amountNum },
+                ]
+              : []
+          }
+          notes={[
+            <>
+              Tushum va foyda <b>o'zgarmaydi</b> — terminal/hisobdagi pul joyiga yetib keldi.
+            </>,
+            <>
+              Kassa ekranidagi «{destination === 'safe' ? 'Seyfda' : 'Bankda'}» kartasida «oxirgi
+              kirim» shu sana bilan yangilanadi.
+            </>,
+            <>Xato bo'lsa — Kassa auditi → Bank bo'limidan bekor qilinadi.</>,
+          ]}
+        />
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>

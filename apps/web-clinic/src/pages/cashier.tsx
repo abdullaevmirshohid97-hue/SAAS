@@ -1,18 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
   ArrowDownRight,
+  ChevronDown,
   ArrowUpRight,
-  Banknote,
   CalendarRange,
-  Coins,
   CreditCard,
   Download,
   Eye,
   EyeOff,
-  Landmark,
   Lock,
   PiggyBank,
   Plus,
@@ -20,21 +18,21 @@ import {
   Receipt,
   Search,
   Settings,
-  TrendingUp,
   Trash2,
-  Wallet,
   AlertCircle,
   X,
 } from 'lucide-react';
 import {
-  Badge,
   Button,
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
   Dialog,
   DialogContent,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -46,7 +44,6 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  StatCard,
 } from '@clary/ui-web';
 
 import { toast } from 'sonner';
@@ -54,16 +51,19 @@ import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { printPaymentReceipt } from '@/lib/print-receipt';
 import { useAuth } from '@/providers/auth-provider';
-import { CashFlowWidget } from '@/components/cashier/cash-flow-widget';
 import { EncashDialog } from '@/components/cashier/encash-dialog';
 import { DayZReportDialog } from '@/components/cashier/day-z-report-dialog';
-import { DrawerPanelDialog } from '@/components/cashier/drawer-panel-dialog';
 import { SettleBankDialog } from '@/components/cashier/settle-bank-dialog';
 import { KpiDetailDialog, type KpiMetric } from '@/components/cashier/kpi-detail-dialog';
 import { AdjustmentDialog } from '@/components/cashier/adjustment-dialog';
 import { SourcePicker } from '@/components/cashier/source-picker';
 import { methodLabel } from '@/components/cashier/payment-split-editor';
 import { SafePanelDialog } from '@/components/cashier/safe-panel-dialog';
+import { PlaceCard, daysSince } from '@/components/cashier/place-card';
+import { WhatHappens } from '@/components/cashier/what-happens';
+import { KpiTile } from '@/components/analytics/bits';
+import { PeriodPicker, tashkentToday, usePeriod } from '@/components/period/period-picker';
+import { fmtIsoDay } from '@clary/utils';
 
 // Daromad maydonlari yashirin — PIN orqali ochiladi. 5 daqiqa davomida
 // ochiq qoladi, keyin yana yashiriladi.
@@ -80,7 +80,6 @@ function lockRevenue() {
   sessionStorage.removeItem(REVEAL_KEY);
 }
 
-type FilterPreset = 'today' | 'week' | 'month' | 'custom';
 type TabId = 'transactions' | 'expenses';
 
 const PAYMENT_METHODS = [
@@ -95,34 +94,6 @@ const PAYMENT_METHODS = [
 type PaymentMethod = (typeof PAYMENT_METHODS)[number]['v'];
 
 const fmt = (n: number) => Number(n ?? 0).toLocaleString('uz-UZ');
-
-function rangeFor(
-  preset: FilterPreset,
-  customFrom?: string,
-  customTo?: string,
-): { from: string; to: string } {
-  // Custom oraliq — ikkala sana to'lganda
-  if (preset === 'custom' && customFrom && customTo) {
-    return {
-      from: new Date(`${customFrom}T00:00:00`).toISOString(),
-      to: new Date(`${customTo}T23:59:59`).toISOString(),
-    };
-  }
-  const now = new Date();
-  const end = new Date(now);
-  end.setHours(23, 59, 59, 999);
-  const start = new Date(now);
-  if (preset === 'today') {
-    start.setHours(0, 0, 0, 0);
-  } else if (preset === 'week') {
-    start.setDate(start.getDate() - 6);
-    start.setHours(0, 0, 0, 0);
-  } else if (preset === 'month') {
-    start.setDate(1);
-    start.setHours(0, 0, 0, 0);
-  }
-  return { from: start.toISOString(), to: end.toISOString() };
-}
 
 // Tanlangan davr to'lovlarini CSV qilib yuklab beradi
 async function exportCashierCsv(from: string, to: string, method: string, register: string) {
@@ -181,48 +152,22 @@ async function exportCashierCsv(from: string, to: string, method: string, regist
   }
 }
 
-/** Naqdsiz sinflar — hisobot bilan bir xil (finance_method_class). */
-const NONCASH_CLASSES: Array<{ id: 'card' | 'transfer' | 'other'; label: string }> = [
-  { id: 'card', label: 'Plastikdagi pul' },
-  { id: 'transfer', label: "O'tkazmadagi pul" },
-  { id: 'other', label: 'Click/Payme dagi pul' },
-];
-
 export function CashierPage() {
   const [tab, setTab] = useState<TabId>('transactions');
   // Registr — qaysi kassa: qabulxona (xizmatlar) yoki statsionar.
-  // Butun sahifa (KPI, tushum, kassa/seyf, ro'yxatlar) shu bo'yicha filtrlanadi.
   const [register, setRegister] = useState<'reception' | 'inpatient'>('reception');
-  const [preset, setPreset] = useState<FilterPreset>('today');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
+  // Yagona davr tanlagich (UX 1-1): kartalar, davr natijasi va ro'yxat — bitta davr.
+  const period = usePeriod({ defaultPreset: 'today' });
   const [method, setMethod] = useState<string>('all');
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [encashOpen, setEncashOpen] = useState(false);
-  // "Bankka o'tkazish" — naqdsiz pul uchun inkasatsiyaning muqobili.
   const [settleOpen, setSettleOpen] = useState(false);
-  // Inkasatsiya oldindan to'ldirilgan summa (seyfga o'tmagan naqddan bir bosishda).
-  const [encashPrefill, setEncashPrefill] = useState<{
-    amount?: number;
-    destination?: string;
-  } | null>(null);
-  // "Seyfga o'tmagan naqd" paneli (ro'yxat + seyfga olish).
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  // KPI karta drill-down (jurnaldek batafsil).
   const [kpiDetail, setKpiDetail] = useState<{
     metric: KpiMetric;
     from?: string;
     to?: string;
     label: string;
   } | null>(null);
-  const kpiNow = new Date();
-  const kpiToday = new Date(
-    kpiNow.getFullYear(),
-    kpiNow.getMonth(),
-    kpiNow.getDate(),
-  ).toISOString();
-  const kpiMonth = new Date(kpiNow.getFullYear(), kpiNow.getMonth(), 1).toISOString();
-  const kpiNowIso = kpiNow.toISOString();
   const [adjustmentOpen, setAdjustmentOpen] = useState(false);
   const [dayReportOpen, setDayReportOpen] = useState(false);
   const [safePanelOpen, setSafePanelOpen] = useState(false);
@@ -235,234 +180,410 @@ export function CashierPage() {
   const [revealed, setRevealed] = useState(isRevenueRevealed());
   const [pinDialog, setPinDialog] = useState(false);
 
-  const { from, to } = rangeFor(preset, customFrom, customTo);
+  // Ro'yxatlar uchun Toshkent kuni chegaralari (ISO).
+  const from = new Date(`${period.from}T00:00:00+05:00`).toISOString();
+  const to = new Date(`${period.to}T23:59:59.999+05:00`).toISOString();
 
-  const { data: kpis, isLoading: kpisLoading } = useQuery({
+  const { data: kpis } = useQuery({
     queryKey: ['cashier', 'kpis', register],
     queryFn: () => api.cashier.kpis(register),
     refetchInterval: 30_000,
   });
 
-  // Seyfga o'tmagan naqd (drawer cash on hand)
-  const { data: cashOnHand } = useQuery({
-    queryKey: ['cashier', 'cash-on-hand', register],
-    queryFn: () => api.cashier.cashOnHand(register),
+  const { data: ov, isLoading: ovLoading } = useQuery({
+    queryKey: ['cashier', 'overview', register, period.key],
+    queryFn: () => api.cashier.overview({ register, ...period.params }),
+    enabled: period.ready,
     refetchInterval: 30_000,
-  });
-  const cashNotInSafe = cashOnHand?.cash_on_hand_uzs ?? 0;
-
-  // Naqdsiz pul (karta/o'tkazma) — naqd bilan bir xil model:
-  // terminal → hisob-kitob → bank. "pending" = bankka o'tmagan.
-  // Plastik va o'tkazma ALOHIDA. Ilgari ikkalasi bitta "Naqdsiz to'lovdagi
-  // pul" kartasida edi va "qaysi biri kelmayapti?" degan savolga javob
-  // yo'q edi. Sinflar hisobot bilan bir xil (finance_method_class).
-  const { data: noncashClasses } = useQuery({
-    queryKey: ['cashier', 'noncash-by-class', register],
-    queryFn: () => api.cashier.noncashByClass(register),
+    placeholderData: keepPreviousData,
   });
 
-  const { data: noncash } = useQuery({
-    queryKey: ['cashier', 'noncash-balance', register],
-    queryFn: () => api.cashier.noncashBalance(register),
-    refetchInterval: 30_000,
-  });
-
-  // Seyf balansi (seyfdagi pul)
-  const { data: safeBal } = useQuery({
-    queryKey: ['cashier', 'safe-balance', register],
-    queryFn: () => api.cashier.safeBalance(register),
-    refetchInterval: 30_000,
-  });
+  const place = (k: 'cash' | 'safe' | 'pending' | 'bank') => ov?.places.find((p) => p.place === k);
+  const bal = {
+    cash: place('cash')?.closing ?? 0,
+    safe: place('safe')?.closing ?? 0,
+    pending: place('pending')?.closing ?? 0,
+    bank: place('bank')?.closing ?? 0,
+  };
+  const cur = ov?.current;
+  const singleDay = period.from === period.to;
+  // Tushum bir kunlik davrda ochiq; uzoq davr tushumi va foyda — PIN bilan.
+  const showRevenue = revealed || singleDay;
+  const hidden = '•••••••';
+  // Eskirgan pul: turibdi, lekin uzoq vaqt o'tkazilmagan (days=null — hech qachon).
+  const stale = (k: 'cash' | 'pending', minDays: number) => {
+    const p = place(k);
+    if (!p || p.closing <= 0 || p.inflow == null) return null;
+    const d = daysSince(p.last_transfer?.at);
+    return d == null || d >= minDays ? { days: d } : null;
+  };
+  const cashStale = stale('cash', 1);
+  const pendingStale = stale('pending', 3);
+  const methodsTotal = cur
+    ? Math.max(
+        1,
+        cur.by_method.cash + cur.by_method.card + cur.by_method.transfer + cur.by_method.other,
+      )
+    : 1;
 
   return (
-    // Jurnaldagidek qat'iy balandlikdagi ustun: yuqori bloklar (KPI, kartlar,
-    // tab+filtr) tepada qotadi, faqat ro'yxat (pastda) scroll bo'ladi.
-    <div className="flex flex-col gap-3" style={{ height: 'calc(100vh - 90px)' }}>
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Kassa</h1>
-          <p className="text-muted-foreground text-sm">
-            Barcha tushum, rasxot va naqdlik bo‘yicha yaxlit boshqaruv
-          </p>
+    <div className="space-y-3">
+      {/* ---------- Sarlavha: registr + davr + 2 asosiy amal + boshqalar ---------- */}
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-1 text-2xl font-semibold tracking-tight">Kassa</h1>
+        <div className="bg-muted/40 inline-flex rounded-lg border p-0.5">
+          {(['reception', 'inpatient'] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => setRegister(r)}
+              className={
+                'h-8 rounded-md px-3 text-sm font-medium transition ' +
+                (register === r
+                  ? 'bg-background shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground')
+              }
+            >
+              {r === 'reception' ? 'Qabulxona' : 'Statsionar'}
+            </button>
+          ))}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Registr: qabulxona xizmatlari yoki statsionar kassasi */}
-          <div className="bg-muted/30 inline-flex rounded-lg border p-1">
-            <button
-              onClick={() => setRegister('reception')}
-              className={
-                'rounded-md px-3 py-1 text-sm font-medium transition ' +
-                (register === 'reception'
-                  ? 'bg-background shadow-elevation-1'
-                  : 'text-muted-foreground hover:text-foreground')
-              }
-            >
-              Qabulxona
-            </button>
-            <button
-              onClick={() => setRegister('inpatient')}
-              className={
-                'rounded-md px-3 py-1 text-sm font-medium transition ' +
-                (register === 'inpatient'
-                  ? 'bg-background shadow-elevation-1'
-                  : 'text-muted-foreground hover:text-foreground')
-              }
-            >
-              Statsionar
-            </button>
-          </div>
-          <PresetFilter
-            value={preset}
-            onChange={setPreset}
-            customFrom={customFrom}
-            customTo={customTo}
-            onFromChange={setCustomFrom}
-            onToChange={setCustomTo}
-          />
-          <Button variant="outline" onClick={() => exportCashierCsv(from, to, method, register)}>
-            <Download className="mr-1 h-4 w-4" />
-            Export
-          </Button>
-          <Button variant="outline" onClick={() => setDayReportOpen(true)}>
-            <Receipt className="mr-1 h-4 w-4" />
-            Z-hisobot
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => setSafePanelOpen(true)}
-            className="border-amber-400 text-amber-700 hover:bg-amber-50"
-          >
-            <Archive className="mr-1 h-4 w-4" />
-            Seyf
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              setEncashPrefill(null);
-              setEncashOpen(true);
-            }}
-          >
-            <Banknote className="mr-1 h-4 w-4" />
-            Pulni olish
-          </Button>
-          {/* Naqdsiz pul uchun inkasatsiyaning muqobili — seyfga yoki bankka */}
-          <Button variant="outline" onClick={() => setSettleOpen(true)}>
-            <CreditCard className="mr-1 h-4 w-4" />
-            Naqdsiz pulni olish
-          </Button>
-          {isAdminRole && (
-            <Button variant="outline" onClick={() => setAdjustmentOpen(true)}>
-              <Settings className="mr-1 h-4 w-4" />
-              Tuzatish
+        <div className="flex-1" />
+        <Button variant="outline" size="sm" onClick={() => setExpenseOpen(true)}>
+          <Plus className="mr-1 h-4 w-4" /> Rasxot qo‘shish
+        </Button>
+        <Button size="sm" onClick={() => setEncashOpen(true)}>
+          <Archive className="mr-1 h-4 w-4" /> Naqdni seyfga o‘tkazish
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm">
+              Boshqa amallar <ChevronDown className="ml-1 h-4 w-4" />
             </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-[15rem]">
+            <DropdownMenuItem onSelect={() => setDayReportOpen(true)}>
+              <Receipt className="h-4 w-4" /> Z-hisobot (smena yakuni)
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setSettleOpen(true)}>
+              <CreditCard className="h-4 w-4" /> Naqdsiz pul bankka/seyfga tushdi
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setSafePanelOpen(true)}>
+              <Archive className="h-4 w-4" /> Seyf (kirim, chiqim, tarix)
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setRefundOpen(true)}>
+              <ArrowUpRight className="h-4 w-4 rotate-180" /> Vozvrat (pul qaytarish)
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setDepositWdOpen(true)}>
+              <PiggyBank className="h-4 w-4" /> Depozitni qaytarish
+            </DropdownMenuItem>
+            {isAdminRole && (
+              <DropdownMenuItem onSelect={() => setAdjustmentOpen(true)}>
+                <Settings className="h-4 w-4" /> Tuzatish (kassa farqi)
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => exportCashierCsv(from, to, method, register)}>
+              <Download className="h-4 w-4" /> Excel (tanlangan davr)
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => navigate('/cashier/audit')}>
+              <CalendarRange className="h-4 w-4" /> Kassa auditi (kunma-kun tarix)
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      <div className="bg-card rounded-xl border px-3 py-2">
+        <PeriodPicker
+          period={period}
+          presets={['today', 'yesterday', 'week', 'month', 'cycle_current', 'cycle', 'custom']}
+        />
+      </div>
+
+      {/* ---------- Pul hozir qayerda ---------- */}
+      <section aria-label="Pul qayerda" className="space-y-2">
+        <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+          <span>
+            Qoldiqlar <b className="text-foreground">{fmtIsoDay(period.to)}</b> kun oxiri holatiga
+            {period.to === tashkentToday() ? ' (hozir)' : ''}
+          </span>
+          {ov?.degraded && (
+            <span className="text-amber-700 dark:text-amber-400">
+              Kirim/chiqim tafsiloti uchun baza yangilanishi kerak (migratsiya 20261202000001)
+            </span>
           )}
-          <Button onClick={() => setExpenseOpen(true)}>
-            <Plus className="mr-1 h-4 w-4" />
-            Rasxot qo‘shish
-          </Button>
         </div>
-      </div>
-
-      {/* KPIs */}
-      <div className="grid shrink-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Bugungi tushum"
-          value={kpisLoading ? '…' : `${fmt(kpis?.today ?? 0)} UZS`}
-          icon={<Wallet className="h-4 w-4" />}
-          tone="success"
-          onClick={() =>
-            setKpiDetail({ metric: 'revenue', from: kpiToday, to: kpiNowIso, label: 'Bugun' })
-          }
-          trend={
-            kpisLoading || !kpis
-              ? undefined
-              : {
-                  // Trend KUN bo'yicha (today_total vs yesterday_total) — ikkalasi
-                  // ham to'liq kun. Avval smena summasi (today) to'liq kun (yesterday)
-                  // bilan solishtirilardi — noto'g'ri foiz.
-                  value:
-                    kpis.yesterday_total === 0
-                      ? 100
-                      : ((kpis.today_total - kpis.yesterday_total) /
-                          Math.max(1, kpis.yesterday_total)) *
-                        100,
-                  label: 'kun: vs kecha',
+        {ovLoading && !ov ? (
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="bg-muted/40 h-56 animate-pulse rounded-xl" />
+            ))}
+          </div>
+        ) : ov ? (
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {ov.places.map((p) => (
+              <PlaceCard
+                key={p.place}
+                place={p}
+                overview={ov}
+                actions={
+                  p.place === 'cash' ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        onClick={() => setEncashOpen(true)}
+                      >
+                        Seyfga o‘tkazish
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-primary h-7 text-xs"
+                        onClick={() => navigate('/cashier/audit')}
+                      >
+                        Kunma-kun tarix
+                      </Button>
+                    </>
+                  ) : p.place === 'safe' ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        onClick={() => setSafePanelOpen(true)}
+                      >
+                        Seyf harakati
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-primary h-7 text-xs"
+                        onClick={() => navigate('/cashier/audit?tab=safe')}
+                      >
+                        Kunma-kun tarix
+                      </Button>
+                    </>
+                  ) : p.place === 'pending' ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        onClick={() => setSettleOpen(true)}
+                      >
+                        Bankka tushdi deb belgilash
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-primary h-7 text-xs"
+                        onClick={() => navigate('/cashier/audit?tab=bank')}
+                      >
+                        Tarix
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-primary h-7 text-xs"
+                      onClick={() => navigate('/bank')}
+                    >
+                      Bank ko‘chirmasi
+                    </Button>
+                  )
                 }
-          }
-        />
-        <StatCard
-          label="Oylik tushum"
-          value={
-            kpisLoading ? '…' : revealed ? `${fmt(kpis?.month_revenue ?? 0)} UZS` : '••••••• UZS'
-          }
-          icon={revealed ? <TrendingUp className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
-          tone="info"
-          onClick={
-            revealed
-              ? () =>
-                  setKpiDetail({
-                    metric: 'revenue',
-                    from: kpiMonth,
-                    to: kpiNowIso,
-                    label: 'Joriy oy',
-                  })
-              : () => setPinDialog(true)
-          }
-        />
-        <StatCard
-          label="Oylik rasxot"
-          value={kpisLoading ? '…' : `${fmt(kpis?.month_expenses ?? 0)} UZS`}
-          icon={<ArrowDownRight className="h-4 w-4" />}
-          tone="warning"
-          onClick={() =>
-            setKpiDetail({ metric: 'expenses', from: kpiMonth, to: kpiNowIso, label: 'Joriy oy' })
-          }
-        />
-        <StatCard
-          label="Oylik sof foyda"
-          value={
-            kpisLoading ? '…' : revealed ? `${fmt(kpis?.month_profit ?? 0)} UZS` : '••••••• UZS'
-          }
-          icon={revealed ? <PiggyBank className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
-          tone={revealed && (kpis?.month_profit ?? 0) >= 0 ? 'success' : 'danger'}
-          onClick={
-            revealed
-              ? () =>
-                  setKpiDetail({
-                    metric: 'profit',
-                    from: kpiMonth,
-                    to: kpiNowIso,
-                    label: 'Joriy oy',
-                  })
-              : () => setPinDialog(true)
-          }
-        />
-      </div>
+              />
+            ))}
+          </div>
+        ) : null}
+      </section>
 
-      {/* Reveal/Lock boshqaruvi */}
-      <div className="flex shrink-0 items-center justify-end gap-2 text-xs">
-        {revealed ? (
-          <button
-            type="button"
-            onClick={() => {
-              lockRevenue();
-              setRevealed(false);
-              toast.success('Daromad maydonlari yashirildi');
-            }}
-            className="bg-card text-muted-foreground hover:bg-accent inline-flex items-center gap-1 rounded-md border px-3 py-1.5"
-          >
-            <EyeOff className="h-3.5 w-3.5" /> Yashirish
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setPinDialog(true)}
-            className="bg-card text-muted-foreground hover:bg-accent inline-flex items-center gap-1 rounded-md border px-3 py-1.5"
-          >
-            <Eye className="h-3.5 w-3.5" /> Daromadni ko'rsatish (PIN)
-          </button>
-        )}
-      </div>
+      {/* ---------- Davr natijasi ---------- */}
+      {cur && ov && (
+        <section aria-label="Davr natijasi" className="bg-card space-y-3 rounded-xl border p-3.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold">
+              Davr: {period.label}{' '}
+              <span className="text-muted-foreground font-normal">
+                · solishtiruv {period.cmpLabel}
+              </span>
+            </h2>
+            {revealed ? (
+              <button
+                type="button"
+                onClick={() => {
+                  lockRevenue();
+                  setRevealed(false);
+                  toast.success('Daromad maydonlari yashirildi');
+                }}
+                className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs"
+              >
+                <EyeOff className="h-3.5 w-3.5" /> Yashirish
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPinDialog(true)}
+                className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs"
+              >
+                <Eye className="h-3.5 w-3.5" /> Daromadni ko‘rsatish (PIN)
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-5">
+            <KpiTile
+              label={`Tushum${cur.refunds ? ' (vozvratsiz)' : ''}`}
+              value={showRevenue ? fmt(cur.revenue) : hidden}
+              delta={showRevenue ? ov.delta_pct.revenue : undefined}
+              hint={showRevenue ? `${cur.revenue_count} to‘lov` : 'PIN bilan ochiladi'}
+              onClick={
+                showRevenue
+                  ? () => setKpiDetail({ metric: 'revenue', from, to, label: period.label })
+                  : () => setPinDialog(true)
+              }
+            />
+            <KpiTile
+              label="Rasxot"
+              value={fmt(cur.expenses)}
+              delta={ov.delta_pct.expenses}
+              invert
+              hint={`${cur.expenses_count} ta`}
+              onClick={() => setKpiDetail({ metric: 'expenses', from, to, label: period.label })}
+            />
+            <KpiTile
+              label="Maosh to‘landi"
+              value={fmt(cur.payroll)}
+              delta={ov.delta_pct.payroll}
+              invert
+              hint={`hisoblangan ulush ${fmt(cur.commission)}`}
+            />
+            <KpiTile
+              label="Kassa foydasi"
+              value={revealed ? fmt(cur.cash_profit) : hidden}
+              delta={revealed ? ov.delta_pct.cash_profit : undefined}
+              tone={revealed ? (cur.cash_profit >= 0 ? 'good' : 'bad') : undefined}
+              hint="tushum − rasxot − to‘langan maosh"
+              onClick={revealed ? undefined : () => setPinDialog(true)}
+            />
+            <KpiTile
+              label="Hisoblangan foyda"
+              value={revealed ? fmt(cur.accrued_profit) : hidden}
+              delta={revealed ? ov.delta_pct.accrued_profit : undefined}
+              hint="tushum − rasxot − hisoblangan ulush"
+              onClick={revealed ? undefined : () => setPinDialog(true)}
+            />
+          </div>
+          {showRevenue && cur.revenue > 0 && (
+            <div>
+              <div className="bg-muted flex h-2.5 overflow-hidden rounded-full">
+                {[
+                  ['bg-emerald-500', cur.by_method.cash],
+                  ['bg-blue-600', cur.by_method.card],
+                  ['bg-violet-600', cur.by_method.transfer],
+                  ['bg-sky-500', cur.by_method.other],
+                ].map(([c, v], i) => (
+                  <div
+                    key={i}
+                    className={c as string}
+                    style={{ width: `${(Number(v) / methodsTotal) * 100}%` }}
+                  />
+                ))}
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                {[
+                  ['bg-emerald-500', 'Naqd', cur.by_method.cash],
+                  ['bg-blue-600', 'Plastik', cur.by_method.card],
+                  ['bg-violet-600', 'O‘tkazma', cur.by_method.transfer],
+                  ['bg-sky-500', 'Click / Payme', cur.by_method.other],
+                ]
+                  .filter(([, , v]) => Number(v) !== 0)
+                  .map(([c, l, v]) => (
+                    <span key={l as string} className="inline-flex items-center gap-1.5">
+                      <span className={`h-2.5 w-2.5 rounded-sm ${c as string}`} />
+                      {l as string} <b className="font-semibold tabular-nums">{fmt(Number(v))}</b>
+                      <span className="text-muted-foreground">
+                        {Math.round((Number(v) / methodsTotal) * 100)}%
+                      </span>
+                    </span>
+                  ))}
+                {cur.refunds > 0 && (
+                  <span className="text-rose-700 dark:text-rose-400">
+                    Vozvrat −{fmt(cur.refunds)} ({cur.refunds_count})
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ---------- Diqqat ---------- */}
+      {(() => {
+        const chips: Array<{ text: string; tone: 'warn' | 'bad' | 'muted'; onClick?: () => void }> =
+          [];
+        if (cashStale)
+          chips.push({
+            text:
+              cashStale.days == null
+                ? 'Kassadagi naqd hali seyfga o‘tkazilmagan'
+                : `Naqd ${cashStale.days} kundan beri seyfga o‘tmagan`,
+            tone: 'warn',
+            onClick: () => setEncashOpen(true),
+          });
+        if (pendingStale)
+          chips.push({
+            text:
+              pendingStale.days == null
+                ? 'Naqdsiz pul hali bankka o‘tkazilmagan'
+                : `Naqdsiz pul ${pendingStale.days} kundan beri bankka tushmagan`,
+            tone: 'warn',
+            onClick: () => setSettleOpen(true),
+          });
+        if ((kpis?.open_shifts ?? 0) > 1)
+          chips.push({ text: `${kpis?.open_shifts} ta smena ochiq`, tone: 'muted' });
+        if ((kpis?.pharmacy_debt ?? 0) > 0)
+          chips.push({
+            text: `Dorixona qarzi ${fmt(kpis?.pharmacy_debt ?? 0)}`,
+            tone: 'bad',
+            onClick: () => setKpiDetail({ metric: 'pharmacy_debt', label: 'Dorixona qarzdorlari' }),
+          });
+        if ((kpis?.inpatient_debt ?? 0) > 0)
+          chips.push({
+            text: `Statsionar qarzi ${fmt(kpis?.inpatient_debt ?? 0)}`,
+            tone: 'bad',
+            onClick: () => setKpiDetail({ metric: 'inpatient_debt', label: 'Qarzdor bemorlar' }),
+          });
+        if (chips.length === 0) return null;
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 inline-flex items-center gap-1 text-xs font-semibold">
+              <AlertCircle className="h-3.5 w-3.5" /> Diqqat:
+            </span>
+            {chips.map((c) => (
+              <button
+                key={c.text}
+                type="button"
+                onClick={c.onClick}
+                disabled={!c.onClick}
+                className={
+                  'rounded-full border px-2.5 py-1 text-xs font-medium ' +
+                  (c.tone === 'warn'
+                    ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                    : c.tone === 'bad'
+                      ? 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300'
+                      : 'text-muted-foreground')
+                }
+              >
+                {c.text}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
 
       {pinDialog && (
         <RevenuePinDialog
@@ -476,165 +597,29 @@ export function CashierPage() {
         />
       )}
 
-      <div className="grid shrink-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Seyfga o'tmagan naqd"
-          value={`${fmt(cashNotInSafe)} UZS`}
-          icon={<Banknote className="h-4 w-4" />}
-          tone={cashNotInSafe > 0 ? 'warning' : undefined}
-          // Kichik dialog o'rniga to'liq audit sahifasi: davriy taqsimot, usul
-          // bo'yicha, seyf, rasxot, maosh. SHARTSIZ o'tadi — ilgari rol sharti
-          // bor edi va rahbar bo'lmagan foydalanuvchida eski oyna ochilib,
-          // "sahifaga o'tmayapti" degan chalkashlik chiqardi. Ruxsatni sahifa
-          // o'zi tekshiradi va tushunarli xabar ko'rsatadi.
-          onClick={() => navigate('/cashier/audit')}
-        />
-        <StatCard
-          label="Seyfdagi pul"
-          value={`${fmt(safeBal?.safe_balance_uzs ?? 0)} UZS`}
-          icon={<Archive className="h-4 w-4" />}
-          tone="info"
-          // Seyf ham alohida sahifada: pul qayerdan kelgan, qachon, kimning
-          // smenasida va qayerga sarflangan.
-          onClick={() => navigate('/cashier/audit?tab=safe')}
-        />
-        {/* Naqdsiz to'lovlar — hali olinmagan (seyfga ham, bankka ham).
-            Naqddagi "Seyfga o'tmagan naqd" ning muqobili, lekin SINF bo'yicha
-            ajratilgan: plastik terminal orqali (odatda ertasi kuni tushadi),
-            o'tkazma esa to'g'ridan-to'g'ri hisobga — bular boshqa-boshqa pul. */}
-        {/* Sinf kesimi kelmasa (migratsiya hali qo'llanmagan) — eski yagona
-            karta. Aks holda naqdsiz pul ekrandan butunlay yo'qolib qolardi. */}
-        {(noncashClasses ?? []).length === 0 && (
-          <StatCard
-            label="Naqdsiz to'lovdagi pul"
-            value={`${fmt(noncash?.pending_uzs ?? 0)} UZS`}
-            hint="(plastik hamda o'tkazmadagi to'lovlar)"
-            icon={<CreditCard className="h-4 w-4" />}
-            tone={(noncash?.pending_uzs ?? 0) > 0 ? 'warning' : undefined}
-            onClick={() => navigate('/cashier/audit?tab=bank')}
-          />
-        )}
-        {NONCASH_CLASSES.map((c) => {
-          const row = (noncashClasses ?? []).find((x) => x.cls === c.id);
-          const pending = row?.pending_uzs ?? 0;
-          // Umuman tushum bo'lmagan sinfni ko'rsatib, ekranni to'ldirmaymiz.
-          if (!row || (row.received_uzs === 0 && pending === 0)) return null;
-          return (
-            <StatCard
-              key={c.id}
-              label={c.label}
-              value={`${fmt(pending)} UZS`}
-              hint={`tushgan ${fmt(row.received_uzs)} · olingan ${fmt(row.settled_uzs)}`}
-              icon={<CreditCard className="h-4 w-4" />}
-              tone={pending > 0 ? 'warning' : undefined}
-              onClick={() => navigate('/cashier/audit?tab=bank')}
-            />
-          );
-        })}
-        {/* Usuli ko'rsatilmagan hisob-kitoblar — sinfga taqsimlab bo'lmaydi,
-            shuning uchun ochiq alohida ko'rsatiladi (o'ylab topilgan
-            taqsimotdan ko'ra rost raqam yaxshi). */}
-        {(() => {
-          const un = (noncashClasses ?? []).find((x) => x.cls === 'unassigned');
-          if (!un || un.settled_uzs === 0) return null;
-          return (
-            <StatCard
-              key="unassigned"
-              label="Usulsiz olingan"
-              value={`${fmt(un.settled_uzs)} UZS`}
-              hint="(hisob-kitobda usul tanlanmagan)"
-              icon={<CreditCard className="h-4 w-4" />}
-              onClick={() => navigate('/cashier/audit?tab=bank')}
-            />
-          );
-        })()}
-        <StatCard
-          label="Bankdagi pul"
-          value={`${fmt(noncash?.bank_uzs ?? 0)} UZS`}
-          icon={<Landmark className="h-4 w-4" />}
-          tone="info"
-          onClick={() => navigate('/cashier/audit?tab=bank')}
-        />
-        <StatCard
-          label="Ochiq smenalar"
-          value={kpisLoading ? '…' : String(kpis?.open_shifts ?? 0)}
-          icon={<Coins className="h-4 w-4" />}
-        />
-        <StatCard
-          label="Dorixona qarzi"
-          value={kpisLoading ? '…' : `${fmt(kpis?.pharmacy_debt ?? 0)} UZS`}
-          icon={<AlertCircle className="h-4 w-4" />}
-          tone={(kpis?.pharmacy_debt ?? 0) > 0 ? 'danger' : undefined}
-          onClick={() => setKpiDetail({ metric: 'pharmacy_debt', label: 'Dorixona qarzdorlari' })}
-        />
-        <StatCard
-          label="Statsionar qarzi"
-          value={kpisLoading ? '…' : `${fmt(kpis?.inpatient_debt ?? 0)} UZS`}
-          icon={<AlertCircle className="h-4 w-4" />}
-          tone={(kpis?.inpatient_debt ?? 0) > 0 ? 'danger' : undefined}
-          onClick={() => setKpiDetail({ metric: 'inpatient_debt', label: 'Qarzdor bemorlar' })}
-        />
-      </div>
-
-      <Card className="shrink-0">
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">Bugungi to‘lov usullari</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-wrap gap-2">
-            {Object.entries(kpis?.by_payment_method_today ?? {}).map(([m, v]) => (
-              <Badge key={m} variant="secondary" className="text-sm">
-                {methodLabel(m)}: {fmt(v)}
-              </Badge>
-            ))}
-            {Object.keys(kpis?.by_payment_method_today ?? {}).length === 0 && (
-              <span className="text-muted-foreground text-xs">Hali to‘lovlar yo‘q</span>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Cash flow widget — har to'lov usuli bo'yicha kirim/chiqim */}
-      <div className="shrink-0">
-        <CashFlowWidget register={register} />
-      </div>
-
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <div className="bg-muted/30 inline-flex rounded-lg border p-1">
+      {/* ---------- Ro'yxat ---------- */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-muted/30 inline-flex flex-wrap rounded-lg border p-1">
           <TabButton active={tab === 'transactions'} onClick={() => setTab('transactions')}>
             <Receipt className="mr-1 h-4 w-4" /> To‘lovlar
           </TabButton>
           <TabButton active={tab === 'expenses'} onClick={() => setTab('expenses')}>
             <ArrowDownRight className="mr-1 h-4 w-4" /> Rasxotlar
           </TabButton>
+          <TabButton active={false} onClick={() => setSafePanelOpen(true)}>
+            <Archive className="mr-1 h-4 w-4" /> Seyf harakati
+          </TabButton>
           <TabButton active={false} onClick={() => navigate('/cashier/debtors')}>
             <AlertCircle className="mr-1 h-4 w-4" /> Qarzdorlar
           </TabButton>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => setRefundOpen(true)} className="gap-1">
-            <ArrowUpRight className="h-4 w-4 rotate-180" />
-            Vozvrat
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setDepositWdOpen(true)}
-            className="gap-1"
-          >
-            <PiggyBank className="h-4 w-4" />
-            Depozit qaytarish
-          </Button>
-        </div>
-
         {tab === 'transactions' && (
           <Select value={method} onValueChange={setMethod}>
             <SelectTrigger className="w-40">
               <SelectValue placeholder="To‘lov usuli" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Barchasi</SelectItem>
+              <SelectItem value="all">Barcha usullar</SelectItem>
               <SelectItem value="cash">Naqd</SelectItem>
               <SelectItem value="card">Plastik</SelectItem>
               <SelectItem value="click">Click</SelectItem>
@@ -645,8 +630,7 @@ export function CashierPage() {
         )}
       </div>
 
-      {/* Ro'yxat — faqat shu qism scroll bo'ladi (flex-1). */}
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-[min(70vh,640px)] min-h-[320px] flex-col">
         {tab === 'transactions' ? (
           <TransactionsList
             from={from}
@@ -655,31 +639,33 @@ export function CashierPage() {
             register={register}
           />
         ) : (
-          <ExpensesList from={from.slice(0, 10)} to={to.slice(0, 10)} register={register} />
+          <ExpensesList from={period.from} to={period.to} register={register} />
         )}
       </div>
 
-      <ExpenseDialog open={expenseOpen} onOpenChange={setExpenseOpen} register={register} />
+      <ExpenseDialog
+        open={expenseOpen}
+        onOpenChange={setExpenseOpen}
+        register={register}
+        balances={ov ? bal : undefined}
+      />
       {encashOpen && (
         <EncashDialog
-          onClose={() => {
-            setEncashOpen(false);
-            setEncashPrefill(null);
-          }}
-          defaultAmount={encashPrefill?.amount}
-          defaultDestination={encashPrefill?.destination}
-          availableCash={cashNotInSafe}
+          onClose={() => setEncashOpen(false)}
+          defaultAmount={bal.cash > 0 ? bal.cash : undefined}
+          availableCash={bal.cash}
+          balances={ov ? { cash: bal.cash, safe: bal.safe } : undefined}
           register={register}
         />
       )}
       {settleOpen && (
         <SettleBankDialog
           onClose={() => setSettleOpen(false)}
-          pendingUzs={noncash?.pending_uzs ?? 0}
+          pendingUzs={bal.pending}
+          balances={ov ? { pending: bal.pending, bank: bal.bank, safe: bal.safe } : undefined}
           register={register}
         />
       )}
-      {drawerOpen && <DrawerPanelDialog onClose={() => setDrawerOpen(false)} register={register} />}
       {kpiDetail && (
         <KpiDetailDialog
           metric={kpiDetail.metric}
@@ -694,7 +680,11 @@ export function CashierPage() {
       {safePanelOpen && (
         <SafePanelDialog onClose={() => setSafePanelOpen(false)} register={register} />
       )}
-      <RefundDialog open={refundOpen} onOpenChange={setRefundOpen} />
+      <RefundDialog
+        open={refundOpen}
+        onOpenChange={setRefundOpen}
+        balances={ov ? bal : undefined}
+      />
       <DepositWithdrawDialog open={depositWdOpen} onOpenChange={setDepositWdOpen} />
     </div>
   );
@@ -755,9 +745,11 @@ function PatientPicker({
 function RefundDialog({
   open,
   onOpenChange,
+  balances,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
+  balances?: { cash: number; safe: number; pending: number; bank: number };
 }) {
   const qc = useQueryClient();
   const [patient, setPatient] = useState<{ id: string; full_name: string } | null>(null);
@@ -846,6 +838,43 @@ function RefundDialog({
             />
           </div>
           <SourcePicker value={source} onChange={setSource} amount={Number(amount) || undefined} />
+          {Number(amount) > 0 && (
+            <WhatHappens
+              changes={
+                balances
+                  ? method === 'cash'
+                    ? source === 'safe'
+                      ? [
+                          {
+                            label: 'Seyfda',
+                            before: balances.safe,
+                            after: balances.safe - Number(amount),
+                          },
+                        ]
+                      : [
+                          {
+                            label: 'Kassada (naqd)',
+                            before: balances.cash,
+                            after: balances.cash - Number(amount),
+                          },
+                        ]
+                    : [
+                        {
+                          label: "O'tkazmada (bankka tushmagan)",
+                          before: balances.pending,
+                          after: balances.pending - Number(amount),
+                        },
+                      ]
+                  : []
+              }
+              notes={[
+                <>
+                  Davr tushumi <b>{fmt(Number(amount))}</b> ga kamayadi (vozvrat manfiy tushum).
+                </>,
+                <>Bemor kartasida va jurnalda «Vozvrat» yozuvi sabab bilan saqlanadi.</>,
+              ]}
+            />
+          )}
           <div>
             <div className="mb-1 text-xs font-medium">Navbatchi PIN *</div>
             <Input
@@ -1017,69 +1046,6 @@ function DepositWithdrawDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Components
-// ---------------------------------------------------------------------------
-function PresetFilter({
-  value,
-  onChange,
-  customFrom,
-  customTo,
-  onFromChange,
-  onToChange,
-}: {
-  value: FilterPreset;
-  onChange: (v: FilterPreset) => void;
-  customFrom: string;
-  customTo: string;
-  onFromChange: (v: string) => void;
-  onToChange: (v: string) => void;
-}) {
-  const items: Array<{ id: FilterPreset; label: string }> = [
-    { id: 'today', label: 'Bugun' },
-    { id: 'week', label: 'Hafta' },
-    { id: 'month', label: 'Oy' },
-    { id: 'custom', label: 'Oraliq' },
-  ];
-  return (
-    <div className="inline-flex flex-wrap items-center gap-2">
-      <div className="bg-muted/30 inline-flex rounded-md border p-0.5">
-        {items.map((i) => (
-          <button
-            key={i.id}
-            onClick={() => onChange(i.id)}
-            className={
-              'rounded px-3 py-1.5 text-xs font-medium transition ' +
-              (value === i.id ? 'bg-background shadow-elevation-1' : 'text-muted-foreground')
-            }
-          >
-            {i.label}
-          </button>
-        ))}
-      </div>
-      {value === 'custom' && (
-        <div className="inline-flex items-center gap-1.5">
-          <Input
-            type="date"
-            className="h-8 w-[150px]"
-            value={customFrom}
-            max={customTo || undefined}
-            onChange={(e) => onFromChange(e.target.value)}
-          />
-          <span className="text-muted-foreground text-xs">—</span>
-          <Input
-            type="date"
-            className="h-8 w-[150px]"
-            value={customTo}
-            min={customFrom || undefined}
-            onChange={(e) => onToChange(e.target.value)}
-          />
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -1516,10 +1482,12 @@ function ExpenseDialog({
   open,
   onOpenChange,
   register,
+  balances,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   register?: 'reception' | 'inpatient';
+  balances?: { cash: number; safe: number; pending: number; bank: number };
 }) {
   const qc = useQueryClient();
   const [amount, setAmount] = useState<number>(0);
@@ -1617,6 +1585,33 @@ function ExpenseDialog({
             />
           </div>
           <SourcePicker value={source} onChange={setSource} amount={amount || undefined} />
+          {amount > 0 && (
+            <WhatHappens
+              changes={
+                balances
+                  ? source === 'safe'
+                    ? [{ label: 'Seyfda', before: balances.safe, after: balances.safe - amount }]
+                    : method === 'cash'
+                      ? [
+                          {
+                            label: 'Kassada (naqd)',
+                            before: balances.cash,
+                            after: balances.cash - amount,
+                          },
+                        ]
+                      : [{ label: 'Bankda', before: balances.bank, after: balances.bank - amount }]
+                  : []
+              }
+              notes={[
+                <>
+                  Kassa foydasi <b>{fmt(amount)}</b> ga kamayadi (tushumga tegmaydi).
+                </>,
+                <>
+                  Rasxotlar ro‘yxati va Analitikadagi «Rasxot kategoriyalar bo‘yicha»da ko‘rinadi.
+                </>,
+              ]}
+            />
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
