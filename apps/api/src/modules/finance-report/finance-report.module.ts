@@ -21,8 +21,22 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { fetchAllRows } from '../../common/fetch-all';
 import { RequirePerm } from '../../common/decorators/require-perm.decorator';
 import { SupabaseService } from '../../common/services/supabase.service';
-import { presetRange, tashkentDate } from '../../common/tashkent-range';
-import { buildMoneyCenter, previousPeriod, type FlowsLite } from './money-center';
+import { isIsoDay, presetRange, tashkentDate } from '../../common/tashkent-range';
+import { comparisonRange, type PeriodPreset } from '@clary/utils';
+import { buildMoneyCenter, type FlowsLite } from './money-center';
+
+const PERIOD_PRESETS = new Set<string>([
+  'today',
+  'yesterday',
+  'week',
+  'month',
+  'prev_month',
+  'cycle_current',
+  'cycle',
+  'year',
+  'custom',
+]);
+const isPeriodPreset = (p: string | undefined): p is PeriodPreset => PERIOD_PRESETS.has(p ?? '');
 import { CashierService, CashierModule } from '../cashier/cashier.module';
 
 import {
@@ -168,10 +182,17 @@ export class FinanceReportService {
   // ===========================================================================
   // PUL MARKAZI (A1) — rahbarning bosh oynasi
   // ===========================================================================
-  async moneyCenter(clinicId: string, from: string, to: string) {
+  async moneyCenter(
+    clinicId: string,
+    from: string,
+    to: string,
+    cmp?: { from: string; to: string },
+  ) {
     const admin = this.supabase.admin();
     const today = tashkentDate();
-    const prev = previousPeriod(from, to);
+    // Solishtiruv — like-for-like (o'tgan oyning shu kunlari, o'tgan sikl, …).
+    // Ilgari "shuncha kun orqaga" edi: shu oy (01–02.12) ↔ 29–30.11.
+    const prev = cmp ?? comparisonRange({ from, to });
     const lite = (fl: Awaited<ReturnType<FinanceReportService['flows']>>): FlowsLite => ({
       rev_cash: fl.rev_cash,
       rev_card: fl.rev_card,
@@ -1315,10 +1336,16 @@ class FinanceReportController {
     @Query('preset') preset?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('cmp_from') cmpFrom?: string,
+    @Query('cmp_to') cmpTo?: string,
   ) {
     if (!u.clinicId) throw new ForbiddenException();
     const r = presetRange(preset, from, to, 'month');
-    return this.svc.moneyCenter(u.clinicId, r.from, r.to);
+    const cmp =
+      isIsoDay(cmpFrom) && isIsoDay(cmpTo)
+        ? { from: cmpFrom, to: cmpTo }
+        : comparisonRange(r, isPeriodPreset(preset) ? preset : undefined);
+    return this.svc.moneyCenter(u.clinicId, r.from, r.to, cmp);
   }
 
   @Post('drill')

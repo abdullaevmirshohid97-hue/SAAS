@@ -52,9 +52,12 @@ describe('Pul markazi — sof hisob', () => {
         exp_total: 20,
         pay_total: 10,
         pharm_profit: 3,
+        commission: 12,
       },
-      inpatient: { ...zeroFlows, rev_cash: 30, rev_total: 30, exp_total: 4 },
+      inpatient: { ...zeroFlows, rev_cash: 30, rev_total: 30, exp_total: 4, commission: 2 },
     });
+    // Hisoblangan foyda: to'langan maosh emas, hisoblangan ulush ayriladi.
+    expect(t.accrued_profit).toBe(75 - 24 - 14);
     expect(t.revenue).toBe(75);
     expect(t.revenue_reception).toBe(45);
     expect(t.revenue_inpatient).toBe(30);

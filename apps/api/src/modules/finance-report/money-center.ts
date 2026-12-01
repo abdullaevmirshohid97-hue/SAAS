@@ -87,6 +87,8 @@ export function periodTotals(f: { reception: FlowsLite; inpatient: FlowsLite }) 
     pharmacy_revenue: r.pharm_revenue + i.pharm_revenue,
     pharmacy_profit: r.pharm_profit + i.pharm_profit,
     cash_profit: cashProfit,
+    /** Hisoblangan foyda: maosh o'rniga davrda HISOBLANGAN shifokor ulushi ayriladi. */
+    accrued_profit: revenue - expenses - (r.commission + i.commission),
     profit_with_pharmacy: cashProfit + r.pharm_profit + i.pharm_profit,
   };
 }
@@ -124,6 +126,7 @@ export function buildMoneyCenter(x: MoneyCenterInput) {
       expenses: deltaPct(cur.expenses, prev.expenses),
       payroll: deltaPct(cur.payroll, prev.payroll),
       cash_profit: deltaPct(cur.cash_profit, prev.cash_profit),
+      accrued_profit: deltaPct(cur.accrued_profit, prev.accrued_profit),
     },
     debt: x.debt,
     expenses_by_category: x.expensesByCategory

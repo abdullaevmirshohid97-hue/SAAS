@@ -744,8 +744,70 @@ export type MoneyPeriodTotals = {
   pharmacy_revenue: number;
   pharmacy_profit: number;
   cash_profit: number;
+  /** tushum − rasxot − davrda hisoblangan shifokor ulushi. */
+  accrued_profit: number;
   profit_with_pharmacy: number;
 };
+
+/** Kassa / Pul markazi: bitta joy (kassa, seyf, yo'lda, bank) davr bo'yicha. */
+export type MoneyPlaceKey = 'cash' | 'safe' | 'pending' | 'bank';
+export type MoneyPlaceEvent = {
+  at: string;
+  amount: number;
+  label: string;
+  by: string | null;
+  subject: string | null;
+  note: string | null;
+} | null;
+export type MoneyPlace = {
+  place: MoneyPlaceKey;
+  opening: number;
+  /** null — migratsiya (20261202000001) hali qo'llanmagan. */
+  inflow: number | null;
+  outflow: number | null;
+  in_count: number | null;
+  out_count: number | null;
+  closing: number;
+  last_in: MoneyPlaceEvent;
+  last_out: MoneyPlaceEvent;
+  last_transfer: MoneyPlaceEvent;
+};
+export type CashierPeriodTotals = {
+  revenue: number;
+  revenue_count: number;
+  by_method: { cash: number; card: number; transfer: number; other: number };
+  refunds: number;
+  refunds_count: number;
+  expenses: number;
+  expenses_count: number;
+  payroll: number;
+  payroll_count: number;
+  commission: number;
+  encashed: number;
+  encash_count: number;
+  pharmacy_revenue: number;
+  pharmacy_profit: number;
+  cash_profit: number;
+  accrued_profit: number;
+};
+export type CashierOverview = {
+  register: 'reception' | 'inpatient';
+  period: { from: string; to: string; cmp_from: string; cmp_to: string };
+  degraded: boolean;
+  places: MoneyPlace[];
+  daily: Array<{ d: string; cash: number; safe: number; pending: number; bank: number }>;
+  pending_by_class: Array<{ cls: 'card' | 'transfer' | 'other'; pending_uzs: number; methods: string[] }>;
+  current: CashierPeriodTotals;
+  previous: CashierPeriodTotals;
+  delta_pct: {
+    revenue: number | null;
+    expenses: number | null;
+    payroll: number | null;
+    cash_profit: number | null;
+    accrued_profit: number | null;
+  };
+};
+
 export type MoneyCenter = {
   period: { from: string; to: string; prev_from: string; prev_to: string };
   now: MoneyBalances & {
@@ -767,6 +829,7 @@ export type MoneyCenter = {
     expenses: number | null;
     payroll: number | null;
     cash_profit: number | null;
+    accrued_profit?: number | null;
   };
   debt: {
     given_uzs: number;
@@ -3752,7 +3815,9 @@ export class ClaryApiClient {
       this.post<FinanceReport>('/api/v1/finance-report/build', body),
 
     /** Pul markazi (rahbar): pul qayerda, majburiyatlar, davr va o'tgan davr bilan farq. */
-    moneyCenter: (params: { preset?: string; from?: string; to?: string } = {}) =>
+    moneyCenter: (
+      params: { preset?: string; from?: string; to?: string; cmp_from?: string; cmp_to?: string } = {},
+    ) =>
       this.get<MoneyCenter>(
         `/api/v1/finance-report/money-center?${new URLSearchParams(params as Record<string, string>).toString()}`,
       ),
@@ -4973,6 +5038,22 @@ export class ClaryApiClient {
   };
 
   cashier = {
+    /** Kassa: pul qayerda (davr boshi → oxiri, oxirgi o'tkazma) + davr aylanmasi. */
+    overview: (params: {
+      register: 'reception' | 'inpatient';
+      from: string;
+      to: string;
+      preset?: string;
+      cmp_from?: string;
+      cmp_to?: string;
+    }) =>
+      this.get<CashierOverview>(
+        `/api/v1/cashier/overview?${new URLSearchParams(
+          Object.fromEntries(
+            Object.entries(params).filter(([, v]) => v != null && v !== ''),
+          ) as Record<string, string>,
+        ).toString()}`,
+      ),
     kpis: (register?: string) =>
       this.get<{
         today: number;

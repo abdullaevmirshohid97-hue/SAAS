@@ -102,3 +102,165 @@ export function prevCycleRange(closingDay: number, refIso: string): { from: stri
   const { year, endMonth } = endMonthFor(refIso, d);
   return cycleForEndMonth(year, endMonth - 1, d);
 }
+
+// =============================================================================
+// DAVR TANLAGICH + SOLISHTIRUV (UX reja 1-1 / 1-2, 2026-12)
+// =============================================================================
+// Hamma ekran (Kassa, Analitika, Pul, Hisobotlar) BIR XIL presetlardan va BIR
+// XIL solishtiruv qoidasidan foydalanadi. Solishtiruv "like-for-like":
+//   • bitta kun        → o'tgan haftaning shu kuni (dushanba ↔ dushanba)
+//   • shu oy (1→bugun) → o'tgan oyning xuddi shu kunlari
+//   • to'liq oy        → to'liq o'tgan oy
+//   • joriy moliyaviy oy (sikl boshi→bugun) → o'tgan siklning shuncha kuni
+//   • yopilgan moliyaviy oy → undan oldingi yopilgan sikl
+//   • yil boshidan     → o'tgan yilning shu sanalari
+//   • boshqa (7 kun, oraliq) → oldingi teng uzunlikdagi oraliq
+// Ilgari oldingi davr har doim "shuncha kun orqaga" edi: "shu oy" (01–02.12)
+// 29–30.11 bilan solishtirilardi — foiz ma'nosiz chiqardi.
+// =============================================================================
+
+export type PeriodPreset =
+  | 'today'
+  | 'yesterday'
+  | 'week'
+  | 'month'
+  | 'prev_month'
+  | 'cycle_current'
+  | 'cycle'
+  | 'year'
+  | 'custom';
+
+export type IsoRange = { from: string; to: string };
+
+const DAY_MS = 86_400_000;
+
+/** YYYY-MM-DD + n kun. */
+export function addDaysIso(iso: string, n: number): string {
+  const t = Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+/** Ikki sana orasidagi kunlar soni (to − from), butun son. */
+export function daysBetweenIso(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+}
+
+/** YYYY-MM-DD + n oy; kun yangi oyda bo'lmasa — oyning oxirgi kuni (31.03 − 1 oy = 28/29.02). */
+export function addMonthsIso(iso: string, n: number): string {
+  const y = Number(iso.slice(0, 4));
+  const m = Number(iso.slice(5, 7)) - 1 + n;
+  const d = Number(iso.slice(8, 10));
+  return ymd(y, m, Math.min(d, daysInMonth(y, m)));
+}
+
+function isLastDayOfMonth(iso: string): boolean {
+  return addDaysIso(iso, 1).slice(8, 10) === '01';
+}
+
+/**
+ * Joriy (hali yopilmagan) moliyaviy oy: oxirgi yopilgan sikldan keyingi kundan
+ * bugungacha. Yopish kunining o'zida — o'sha kun ham joriy siklning oxirgi kuni.
+ */
+export function currentCycleToDate(closingDay: number, todayIso: string): IsoRange {
+  const last = cycleRange(closingDay, todayIso);
+  return { from: nextDay(last.to), to: todayIso };
+}
+
+/** Preset → aniq sanalar (bugun Toshkent bo'yicha YYYY-MM-DD beriladi). */
+export function presetToRange(
+  preset: Exclude<PeriodPreset, 'custom'>,
+  todayIso: string,
+  closingDay: number = DEFAULT_CLOSING_DAY,
+): IsoRange {
+  switch (preset) {
+    case 'today':
+      return { from: todayIso, to: todayIso };
+    case 'yesterday': {
+      const y = addDaysIso(todayIso, -1);
+      return { from: y, to: y };
+    }
+    case 'week':
+      return { from: addDaysIso(todayIso, -6), to: todayIso };
+    case 'month':
+      return { from: `${todayIso.slice(0, 8)}01`, to: todayIso };
+    case 'prev_month': {
+      const first = addMonthsIso(`${todayIso.slice(0, 8)}01`, -1);
+      return { from: first, to: addDaysIso(`${todayIso.slice(0, 8)}01`, -1) };
+    }
+    case 'cycle_current':
+      return currentCycleToDate(closingDay, todayIso);
+    case 'cycle':
+      return cycleRange(closingDay, todayIso);
+    case 'year':
+      return { from: `${todayIso.slice(0, 4)}-01-01`, to: todayIso };
+  }
+}
+
+/**
+ * Solishtiriladigan davr. `preset` berilmasa sanalarning o'zidan taxmin qilinadi
+ * (API'ga faqat from/to kelganda): bitta kun → −7 kun; 1-sanadan boshlangan
+ * oy ichidagi oraliq → o'tgan oyning shu kunlari; aks holda oldingi teng oraliq.
+ */
+export function comparisonRange(
+  range: IsoRange,
+  preset?: PeriodPreset,
+  closingDay: number = DEFAULT_CLOSING_DAY,
+): IsoRange {
+  const { from, to } = range;
+  const span = daysBetweenIso(from, to);
+  const equalBefore = (): IsoRange => ({
+    from: addDaysIso(from, -(span + 1)),
+    to: addDaysIso(from, -1),
+  });
+  const shiftMonth = (): IsoRange => {
+    const pFrom = addMonthsIso(from, -1);
+    // To'liq kalendar oy ↔ to'liq o'tgan oy (30.11 ↔ 31.10).
+    if (from.slice(8, 10) === '01' && isLastDayOfMonth(to)) {
+      return { from: pFrom, to: addDaysIso(from, -1) };
+    }
+    const pTo = addMonthsIso(to, -1);
+    return { from: pFrom, to: pTo < pFrom ? pFrom : pTo };
+  };
+
+  switch (preset) {
+    case 'today':
+    case 'yesterday':
+      return { from: addDaysIso(from, -7), to: addDaysIso(to, -7) };
+    case 'week':
+    case 'custom':
+      return span === 0 ? { from: addDaysIso(from, -7), to: addDaysIso(to, -7) } : equalBefore();
+    case 'month':
+    case 'prev_month':
+      return shiftMonth();
+    case 'cycle_current': {
+      // `from` — sikl boshi; cycleRange(from) aynan undan oldingi (yopilgan) sikl.
+      // O'tgan sikl boshi + xuddi shuncha o'tgan kun (o'tgan sikl oxiridan oshmaydi).
+      const prev = cycleRange(closingDay, from);
+      const pTo = addDaysIso(prev.from, span);
+      return { from: prev.from, to: pTo > prev.to ? prev.to : pTo };
+    }
+    case 'cycle':
+      // Yopilgan sikl ↔ undan oldingi yopilgan sikl.
+      return cycleRange(closingDay, from);
+    case 'year':
+      return { from: addMonthsIso(from, -12), to: addMonthsIso(to, -12) };
+    default:
+      if (span === 0) return { from: addDaysIso(from, -7), to: addDaysIso(to, -7) };
+      if (from.slice(8, 10) === '01' && span <= 30) return shiftMonth();
+      return equalBefore();
+  }
+}
+
+/** 2026-11-01 → "01.11.2026". */
+export function fmtIsoDay(iso: string): string {
+  return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
+}
+
+/** Davr yozuvi: "01.11.2026" yoki "01.11 — 30.11.2026" yoki "11.12.2025 — 10.01.2026". */
+export function fmtIsoRange(r: IsoRange): string {
+  if (r.from === r.to) return fmtIsoDay(r.from);
+  if (r.from.slice(0, 4) === r.to.slice(0, 4)) {
+    return `${r.from.slice(8, 10)}.${r.from.slice(5, 7)} — ${fmtIsoDay(r.to)}`;
+  }
+  return `${fmtIsoDay(r.from)} — ${fmtIsoDay(r.to)}`;
+}

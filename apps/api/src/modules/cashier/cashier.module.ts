@@ -24,6 +24,20 @@ import { assertWithinApprovalLimit } from '../../common/approval-limits';
 import { SupabaseService } from '../../common/services/supabase.service';
 import { fetchAllRows } from '../../common/fetch-all';
 import { networkPatientScope } from '../../common/network/network-scope';
+import { isIsoDay, presetRange } from '../../common/tashkent-range';
+import { comparisonRange, type PeriodPreset } from '@clary/utils';
+
+const PERIOD_PRESETS = new Set<string>([
+  'today',
+  'yesterday',
+  'week',
+  'month',
+  'prev_month',
+  'cycle_current',
+  'cycle',
+  'year',
+  'custom',
+]);
 
 // -----------------------------------------------------------------------------
 // Schemas
@@ -1056,6 +1070,199 @@ export class CashierService {
    * hali qo'llanmagan bo'lsa bo'sh ro'yxat qaytadi va chaqiruvchi eski yagona
    * yo'nalishga tushadi — `noncashByClass` dagi kabi himoya.
    */
+  // ===========================================================================
+  // KASSA OVERVIEW (UX reja 1-3 / 1-4 / 3-2) — bitta so'rovda:
+  //   places  — kassa/seyf/yo'lda/bank: davr boshi, kirdi, chiqdi, oxiri,
+  //             oxirgi kirim/chiqim/o'tkazma (finance_place_movements);
+  //   current / previous — davr aylanmasi (finance_period_flows, Pul markazi va
+  //             oylik hisobot bilan BIR manba) + ikki aniq foyda:
+  //               cash_profit    = tushum − rasxot − TO'LANGAN maosh
+  //               accrued_profit = tushum − rasxot − HISOBLANGAN ulush
+  //             Ilgari Kassa "oylik sof foyda"ni kalendar oy bo'yicha va
+  //             aralash formulada (ulush + dorixona) hisoblardi — Pul markazi
+  //             bilan hech qachon mos kelmasdi.
+  // Migratsiya (20261202000001) hali qo'llanmagan bazada places "degraded":
+  // faqat boshi/oxiri qoldig'i (finance_balances_asof), harakatsiz.
+  // ===========================================================================
+  async overview(
+    clinicId: string,
+    register: string,
+    range: { from: string; to: string },
+    cmp: { from: string; to: string },
+  ) {
+    const admin = this.supabase.admin();
+    const num = (v: unknown) => Number(v ?? 0) || 0;
+    const dayBefore = (iso: string) => {
+      const d = new Date(`${iso}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() - 1);
+      return d.toISOString().slice(0, 10);
+    };
+
+    const flows = async (from: string, to: string) => {
+      const { data, error } = await admin.rpc('finance_period_flows', {
+        p_clinic: clinicId,
+        p_from: from,
+        p_to: to,
+        p_register: register,
+      });
+      if (error) throw new BadRequestException(`Aylanma hisoblanmadi: ${error.message}`);
+      const r = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | undefined;
+      const g = (k: string) => num(r?.[k]);
+      const revenue = g('rev_total_uzs') - g('ref_total_uzs');
+      const expenses = g('exp_total_uzs');
+      const payroll = g('pay_total_uzs');
+      const commission = g('commission_uzs');
+      return {
+        revenue,
+        revenue_count: g('rev_count'),
+        by_method: {
+          cash: g('rev_cash_uzs'),
+          card: g('rev_card_uzs'),
+          transfer: g('rev_transfer_uzs'),
+          other: g('rev_other_uzs'),
+        },
+        refunds: g('ref_total_uzs'),
+        refunds_count: g('ref_count'),
+        expenses,
+        expenses_count: g('exp_count'),
+        payroll,
+        payroll_count: g('pay_count'),
+        commission,
+        encashed: g('encashed_uzs'),
+        encash_count: g('encash_count'),
+        pharmacy_revenue: g('pharm_revenue_uzs'),
+        pharmacy_profit: g('pharm_profit_uzs'),
+        cash_profit: revenue - expenses - payroll,
+        accrued_profit: revenue - expenses - commission,
+      };
+    };
+
+    const balances = async (asof: string) => {
+      const { data, error } = await admin.rpc('finance_balances_asof', {
+        p_clinic: clinicId,
+        p_asof: asof,
+        p_register: register,
+      });
+      if (error) throw new BadRequestException(`Qoldiq hisoblanmadi: ${error.message}`);
+      const r = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | undefined;
+      return {
+        cash: num(r?.cash_uzs),
+        safe: num(r?.safe_uzs),
+        pending: num(r?.pending_uzs),
+        bank: num(r?.bank_uzs),
+      };
+    };
+
+    type Last = {
+      at: string;
+      amount: number;
+      label: string;
+      by: string | null;
+      subject: string | null;
+      note: string | null;
+    } | null;
+    type Place = {
+      place: 'cash' | 'safe' | 'pending' | 'bank';
+      opening: number;
+      inflow: number | null;
+      outflow: number | null;
+      in_count: number | null;
+      out_count: number | null;
+      closing: number;
+      last_in: Last;
+      last_out: Last;
+      last_transfer: Last;
+    };
+
+    const places = async (): Promise<{
+      degraded: boolean;
+      places: Place[];
+      daily: Array<{ d: string; cash: number; safe: number; pending: number; bank: number }>;
+    }> => {
+      const { data, error } = await admin.rpc(
+        'finance_place_movements' as never,
+        {
+          p_clinic: clinicId,
+          p_register: register,
+          p_from: range.from,
+          p_to: range.to,
+        } as never,
+      );
+      if (!error && data) {
+        const j = data as { places?: Place[]; daily?: Array<Record<string, unknown>> | null };
+        return {
+          degraded: false,
+          places: (j.places ?? []).map((p) => ({
+            ...p,
+            opening: num(p.opening),
+            inflow: num(p.inflow),
+            outflow: num(p.outflow),
+            in_count: num(p.in_count),
+            out_count: num(p.out_count),
+            closing: num(p.closing),
+          })),
+          daily: (j.daily ?? []).map((d) => ({
+            d: String(d.d),
+            cash: num(d.cash),
+            safe: num(d.safe),
+            pending: num(d.pending),
+            bank: num(d.bank),
+          })),
+        };
+      }
+      // Migratsiyasiz baza: faqat boshi va oxiri.
+      const [open, close] = await Promise.all([balances(dayBefore(range.from)), balances(range.to)]);
+      const mk = (place: Place['place']): Place => ({
+        place,
+        opening: open[place],
+        inflow: null,
+        outflow: null,
+        in_count: null,
+        out_count: null,
+        closing: close[place],
+        last_in: null,
+        last_out: null,
+        last_transfer: null,
+      });
+      return { degraded: true, places: [mk('cash'), mk('safe'), mk('pending'), mk('bank')], daily: [] };
+    };
+
+    const [cur, prev, pl, pending] = await Promise.all([
+      flows(range.from, range.to),
+      flows(cmp.from, cmp.to),
+      places(),
+      this.noncashPendingByMethod(clinicId, register),
+    ]);
+
+    const pct = (a: number, b: number) =>
+      b ? Math.round(((a - b) / Math.abs(b)) * 1000) / 10 : null;
+
+    return {
+      register,
+      period: { from: range.from, to: range.to, cmp_from: cmp.from, cmp_to: cmp.to },
+      degraded: pl.degraded,
+      places: pl.places,
+      daily: pl.daily,
+      pending_by_class: ['card', 'transfer', 'other'].map((cls) => {
+        const rows = pending.filter((p) => p.cls === cls);
+        return {
+          cls,
+          pending_uzs: rows.reduce((s, r) => s + r.pending_uzs, 0),
+          methods: rows.filter((r) => r.pending_uzs !== 0).map((r) => r.method),
+        };
+      }),
+      current: cur,
+      previous: prev,
+      delta_pct: {
+        revenue: pct(cur.revenue, prev.revenue),
+        expenses: pct(cur.expenses, prev.expenses),
+        payroll: pct(cur.payroll, prev.payroll),
+        cash_profit: pct(cur.cash_profit, prev.cash_profit),
+        accrued_profit: pct(cur.accrued_profit, prev.accrued_profit),
+      },
+    };
+  }
+
   async noncashPendingByMethod(clinicId: string, register: string = 'reception') {
     const { data, error } = await this.supabase
       .admin()
@@ -2380,6 +2587,31 @@ class CashierController {
   kpis(@CurrentUser() u: { clinicId: string | null }, @Query('register') register?: string) {
     if (!u.clinicId) throw new ForbiddenException();
     return this.svc.kpis(u.clinicId, register ?? 'reception');
+  }
+
+  /**
+   * Kassa ekrani: pul qayerda (davr boshi → oxiri, oxirgi o'tkazma) + davr
+   * aylanmasi va solishtiruv. Sanalar YYYY-MM-DD (Toshkent); solishtiruv
+   * davri berilmasa — @clary/utils comparisonRange (like-for-like).
+   */
+  @Get('overview')
+  overview(
+    @CurrentUser() u: { clinicId: string | null },
+    @Query('register') register?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('cmp_from') cmpFrom?: string,
+    @Query('cmp_to') cmpTo?: string,
+    @Query('preset') preset?: string,
+  ) {
+    if (!u.clinicId) throw new ForbiddenException();
+    const reg = register === 'inpatient' ? 'inpatient' : 'reception';
+    const range = presetRange(undefined, from, to, 'today');
+    const cmp =
+      isIsoDay(cmpFrom) && isIsoDay(cmpTo)
+        ? { from: cmpFrom, to: cmpTo }
+        : comparisonRange(range, PERIOD_PRESETS.has(preset ?? '') ? (preset as PeriodPreset) : undefined);
+    return this.svc.overview(u.clinicId, reg, range, cmp);
   }
 
   @Get('top-debtors')
