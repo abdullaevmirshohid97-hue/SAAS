@@ -5,6 +5,7 @@
     powershell -ExecutionPolicy Bypass -File scripts\sklad-mobile-build.ps1
     ... -Upload          tayyor APK ni serverga yuklaydi (root paroli so'raladi):
                          https://sklad.clary.uz/download/CLARY-Sklad.apk
+    ... -UploadOnly      yig'masdan, dist\CLARY-Sklad.apk ni serverga yuklaydi
     ... -SkipPrebuild    android\ papkasi allaqachon yaratilgan bo'lsa (tezroq)
     ... -Abis "arm64-v8a,armeabi-v7a,x86_64"   emulyatorda sinash uchun (standart: faqat telefonlar)
 
@@ -13,12 +14,18 @@
   Kerak: JDK 17, Android SDK (ANDROID_HOME), NDK (26+), imzo kaliti:
     D:\1997\clary-sklad-android.properties  (storeFile/storePassword/keyAlias/keyPassword)
   Kalit REPODA EMAS. U yo'qolsa yangi APK eskisi ustidan o'rnatilmaydi - zaxira qiling.
+
+  Gradle: RN 0.74 (Expo SDK 51) faqat Gradle 8.x bilan yig'iladi. IDE (VS Code Java /
+  Android Studio) "Gradle wrapper'ni yangilash" taklifi uni 9.x ga o'tkazsa build
+  "Unresolved reference 'serviceOf'" bilan yiqiladi - skript versiyani o'zi qaytaradi.
 #>
 param(
   [switch]$Upload,
+  [switch]$UploadOnly,
   [switch]$SkipPrebuild,
   [string]$Abis = 'arm64-v8a,armeabi-v7a',
   [string]$KeyProps = 'D:\1997\clary-sklad-android.properties',
+  [string]$GradleVersion = '8.8',
   [string]$Server = '72.61.88.214',
   [string]$User = 'root'
 )
@@ -30,6 +37,27 @@ function Step([string]$msg) { Write-Host "`n>> $msg" -ForegroundColor Cyan }
 $repo = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $repo 'apps\mobile-sklad'
 if (-not (Test-Path (Join-Path $app 'app.json'))) { Fail "Topilmadi: $app" }
+
+# Tayyor APK ni serverga yuklash (root paroli so'raladi)
+function Send-Apk {
+  $apk = Join-Path $app 'dist\CLARY-Sklad.apk'
+  if (-not (Test-Path $apk)) { Fail "APK topilmadi: $apk (avval yig'ing: -Upload siz ishga tushiring)" }
+  $ssh = Get-Command ssh -ErrorAction SilentlyContinue
+  $scp = Get-Command scp -ErrorAction SilentlyContinue
+  if (-not $ssh -or -not $scp) { Fail 'OpenSSH Client (ssh/scp) topilmadi' }
+  $mb = [math]::Round((Get-Item $apk).Length / 1MB, 1)
+  Step "${User}@${Server}:/var/www/sklad/download/ ga yuklanmoqda ($mb MB, root paroli)"
+  & $ssh.Source "${User}@${Server}" 'mkdir -p /var/www/sklad/download'
+  if ($LASTEXITCODE -ne 0) { Fail 'ssh xato' }
+  & $scp.Source -q $apk "${User}@${Server}:/var/www/sklad/download/CLARY-Sklad.apk"
+  if ($LASTEXITCODE -ne 0) { Fail "scp xato (kod $LASTEXITCODE)" }
+  Write-Host 'Yuklab olish: https://sklad.clary.uz/download/CLARY-Sklad.apk' -ForegroundColor Green
+}
+
+if ($UploadOnly) {
+  Send-Apk
+  exit 0
+}
 
 # --- 1) JDK 17 (RN 0.74 / AGP 8 uchun tavsiya etilgan) ------------------------------
 Step 'JDK 17 qidirilmoqda'
@@ -81,8 +109,21 @@ try {
     if ($LASTEXITCODE -ne 0) { Fail 'expo prebuild xato' }
   }
 
+  # --- 5b) Gradle versiyasi qat'iy (RN 0.74 gradle-plugin Gradle 9 da kompilyatsiya bo'lmaydi)
+  $wrapperProps = 'android\gradle\wrapper\gradle-wrapper.properties'
+  $wantUrl = "https\://services.gradle.org/distributions/gradle-$GradleVersion-all.zip"
+  if (Test-Path $wrapperProps) {
+    $lines = @(Get-Content $wrapperProps)
+    $cur = @($lines | Where-Object { $_ -match '^distributionUrl=' }) -join ''
+    if ($cur -ne "distributionUrl=$wantUrl") {
+      Write-Host "   Gradle wrapper o'zgartirilgan ekan ($cur) - $GradleVersion ga qaytarildi" -ForegroundColor Yellow
+      $fixed = $lines | ForEach-Object { if ($_ -match '^distributionUrl=') { "distributionUrl=$wantUrl" } else { $_ } }
+      Set-Content -Path $wrapperProps -Value $fixed -Encoding ASCII
+    }
+  }
+
   # --- 6) Gradle: release APK ---------------------------------------------------------
-  Step "Gradle assembleRelease ($Abis) - birinchi marta 10-20 daqiqa"
+  Step "Gradle $GradleVersion assembleRelease ($Abis) - birinchi marta 10-20 daqiqa"
   $env:NODE_ENV = 'production'
   Push-Location 'android'
   try {
@@ -112,15 +153,7 @@ try {
 
 # --- 8) Serverga yuklash (ixtiyoriy) ---------------------------------------------------
 if ($Upload) {
-  $ssh = Get-Command ssh -ErrorAction SilentlyContinue
-  $scp = Get-Command scp -ErrorAction SilentlyContinue
-  if (-not $ssh -or -not $scp) { Fail 'OpenSSH Client (ssh/scp) topilmadi' }
-  Step "${User}@${Server}:/var/www/sklad/download/ ga yuklanmoqda (root paroli)"
-  & $ssh.Source "${User}@${Server}" 'mkdir -p /var/www/sklad/download'
-  if ($LASTEXITCODE -ne 0) { Fail 'ssh xato' }
-  & $scp.Source -q (Join-Path $app 'dist\CLARY-Sklad.apk') "${User}@${Server}:/var/www/sklad/download/CLARY-Sklad.apk"
-  if ($LASTEXITCODE -ne 0) { Fail "scp xato (kod $LASTEXITCODE)" }
-  Write-Host 'Yuklab olish: https://sklad.clary.uz/download/CLARY-Sklad.apk' -ForegroundColor Green
+  Send-Apk
 } else {
-  Write-Host 'Serverga yuklash: ... -SkipPrebuild -Upload (yoki faylni telefonga to`g`ridan-to`g`ri yuboring)' -ForegroundColor DarkGray
+  Write-Host "Serverga yuklash: ... -UploadOnly (yoki faylni telefonga to'g'ridan-to'g'ri yuboring)" -ForegroundColor DarkGray
 }

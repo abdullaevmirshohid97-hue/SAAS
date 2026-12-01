@@ -29,8 +29,13 @@ hujjat yaratmaydi.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\sklad-mobile-build.ps1          # yig'ish
-powershell -ExecutionPolicy Bypass -File scripts\sklad-mobile-build.ps1 -SkipPrebuild -Upload  # serverga
+powershell -ExecutionPolicy Bypass -File scripts\sklad-mobile-build.ps1 -UploadOnly  # tayyor APK -> server
+powershell -ExecutionPolicy Bypass -File scripts\sklad-mobile-build.ps1 -SkipPrebuild -Upload  # yig'ish + server
 ```
+
+Gradle **8.8** (RN 0.74 / Expo SDK 51). VS Code Java yoki Android Studio "Gradle wrapper'ni
+yangilash" taklifiga rozi bo'lmang — 9.x da build `Unresolved reference 'serviceOf'` bilan
+yiqiladi. Skript `android/gradle/wrapper/gradle-wrapper.properties` ni har safar 8.8 ga qaytaradi.
 
 Kerak: JDK 17, Android SDK + NDK, imzo kaliti `D:\1997\clary-sklad-android.properties`
 (repoda emas). Natija: `apps/mobile-sklad/dist/CLARY-Sklad-<versiya>.apk`.
