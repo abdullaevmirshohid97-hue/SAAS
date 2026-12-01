@@ -24,11 +24,7 @@ import { CashierAuditPage } from './pages/cashier-audit';
 import { ShiftsHistoryPage } from './pages/shifts-history';
 import { JournalPage, JournalEntryPage } from './pages/journal';
 import { AnalyticsPage } from './pages/analytics';
-import { MoneyCenterPage } from './pages/money-center';
-import { ReportsPage } from './pages/reports';
-import { AnalyticsDoctorsPage } from './pages/analytics-doctors';
-import { AnalyticsServicesPage } from './pages/analytics-services';
-import { AnalyticsBuilderPage } from './pages/analytics-builder';
+import { AnalyticsTabRedirect } from './components/analytics/tab-redirect';
 import { AccountingPage } from './pages/accounting';
 import { ProcurementPage } from './pages/procurement';
 import { InventoryPage } from './pages/inventory';
@@ -152,22 +148,9 @@ const routes: RouteObject[] = [
       { path: 'shifts-history', element: <ShiftsHistoryPage /> },
       { path: 'journal', element: <JournalPage /> },
       { path: 'journal/entry/:refId', element: <JournalEntryPage /> },
-      {
-        path: 'money',
-        element: (
-          <RequirePermission permission="analytics.view_clinic">
-            <MoneyCenterPage />
-          </RequirePermission>
-        ),
-      },
-      {
-        path: 'reports',
-        element: (
-          <RequirePermission permission="analytics.view_clinic">
-            <ReportsPage />
-          </RequirePermission>
-        ),
-      },
+      // Analitika — yagona modul (tablar). Eski manzillar tabga yo'naltiriladi.
+      { path: 'money', element: <AnalyticsTabRedirect tab="pul" /> },
+      { path: 'reports', element: <AnalyticsTabRedirect tab="hisobotlar" /> },
       {
         path: 'analytics',
         element: (
@@ -176,30 +159,9 @@ const routes: RouteObject[] = [
           </RequirePermission>
         ),
       },
-      {
-        path: 'analytics/doctors',
-        element: (
-          <RequirePermission permission="analytics.view_clinic">
-            <AnalyticsDoctorsPage />
-          </RequirePermission>
-        ),
-      },
-      {
-        path: 'analytics/services',
-        element: (
-          <RequirePermission permission="analytics.view_clinic">
-            <AnalyticsServicesPage />
-          </RequirePermission>
-        ),
-      },
-      {
-        path: 'analytics/builder',
-        element: (
-          <RequirePermission permission="analytics.view_clinic">
-            <AnalyticsBuilderPage />
-          </RequirePermission>
-        ),
-      },
+      { path: 'analytics/doctors', element: <AnalyticsTabRedirect tab="shifokorlar" /> },
+      { path: 'analytics/services', element: <AnalyticsTabRedirect tab="xizmatlar" /> },
+      { path: 'analytics/builder', element: <AnalyticsTabRedirect tab="quruvchi" /> },
       { path: 'accounting', element: <AccountingPage /> },
       { path: 'procurement', element: <ProcurementPage /> },
       { path: 'inventory', element: <InventoryPage /> },

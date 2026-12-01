@@ -25,6 +25,7 @@ export type {
   MoneyPlaceEvent,
   CashierPeriodTotals,
   CashierOverview,
+  AnalyticsDoctorDetail,
   ClaryApiClientOptions,
   ClaryApiError,
   InpatientDebtor,

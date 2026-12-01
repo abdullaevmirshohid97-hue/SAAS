@@ -122,7 +122,7 @@ export function useCommandPalette() {
         id: 'go-analytics-builder',
         label: 'Hisobot quruvchi',
         group: 'Tahlil',
-        onSelect: () => navigate('/analytics/builder'),
+        onSelect: () => navigate('/analytics?tab=quruvchi'),
       },
       {
         id: 'go-marketing',

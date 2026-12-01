@@ -33,7 +33,7 @@ export function roleHomePath(role: string): string {
       return '/diagnostics';
     // Klinika egasi — "Pul markazi" (pul qayerda, qarzlar, davr natijasi).
     case 'clinic_owner':
-      return '/money';
+      return '/analytics?tab=pul';
     default:
       return '/dashboard';
   }

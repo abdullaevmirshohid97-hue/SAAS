@@ -562,17 +562,6 @@ function ChartBuilder() {
 // shu sababli oylik hisobot tayyorlashning iloji yo'q edi.
 // =============================================================================
 export function AnalyticsBuilderPage() {
-  const { role } = useAuth();
-  const [tab, setTab] = useState<'finance' | 'chart'>('finance');
-
-  if (!ADMIN_ROLES.has(role)) {
-    return (
-      <div className="bg-muted/30 text-muted-foreground rounded-lg border border-dashed p-10 text-center text-sm">
-        Bu sahifa faqat klinika administratori uchun.
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-5">
       <div>
@@ -584,7 +573,26 @@ export function AnalyticsBuilderPage() {
           shu yerda.
         </p>
       </div>
+      <AnalyticsBuilderContent />
+    </div>
+  );
+}
 
+/** Analitika → "Quruvchi" tabi: moliyaviy hisobot quruvchi + oy yopish + grafik quruvchi. */
+export function AnalyticsBuilderContent() {
+  const { role } = useAuth();
+  const [tab, setTab] = useState<'finance' | 'chart'>('finance');
+
+  if (!ADMIN_ROLES.has(role)) {
+    return (
+      <div className="bg-muted/30 text-muted-foreground rounded-lg border border-dashed p-10 text-center text-sm">
+        Hisobot quruvchi va oy yopish faqat klinika administratori uchun.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
       <div className="bg-muted/30 inline-flex rounded-md border p-0.5">
         <button
           onClick={() => setTab('finance')}

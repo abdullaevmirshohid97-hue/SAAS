@@ -749,6 +749,34 @@ export type MoneyPeriodTotals = {
   profit_with_pharmacy: number;
 };
 
+export type AnalyticsDoctorDetail = {
+  range: { from: string; to: string };
+  cmp: { from: string; to: string };
+  doctor: { id: string; name: string | null };
+  totals: {
+    revenue_uzs: number;
+    visits: number;
+    patients: number;
+    avg_check_uzs: number;
+    commission_uzs: number;
+    paid_uzs: number;
+    active_days: number;
+  };
+  previous: { revenue_uzs: number; visits: number; patients: number };
+  daily: Array<{ day: string; visits: number; patients: number; revenue: number }>;
+  services: Array<{ service_name: string; count: number; revenue_uzs: number }>;
+  /** [hafta kuni 0=yakshanba][soat 0..23] — qabullar soni */
+  heatmap: number[][];
+  recent: Array<{
+    at: string;
+    patient_id: string | null;
+    patient_name: string | null;
+    services: string[];
+    amount_uzs: number;
+  }>;
+  truncated: boolean;
+};
+
 /** Kassa / Pul markazi: bitta joy (kassa, seyf, yo'lda, bank) davr bo'yicha. */
 export type MoneyPlaceKey = 'cash' | 'safe' | 'pending' | 'bank';
 export type MoneyPlaceEvent = {
@@ -796,7 +824,11 @@ export type CashierOverview = {
   degraded: boolean;
   places: MoneyPlace[];
   daily: Array<{ d: string; cash: number; safe: number; pending: number; bank: number }>;
-  pending_by_class: Array<{ cls: 'card' | 'transfer' | 'other'; pending_uzs: number; methods: string[] }>;
+  pending_by_class: Array<{
+    cls: 'card' | 'transfer' | 'other';
+    pending_uzs: number;
+    methods: string[];
+  }>;
   current: CashierPeriodTotals;
   previous: CashierPeriodTotals;
   delta_pct: {
@@ -3650,6 +3682,21 @@ export class ClaryApiClient {
       >(
         `/api/v1/analytics/service-detail?${new URLSearchParams(params as Record<string, string>).toString()}`,
       ),
+    /** Bitta shifokor paneli: kunma-kun bemorlar, xizmatlar, heatmap, oxirgi cheklar. */
+    doctorDetail: (params: {
+      doctor_id: string;
+      from: string;
+      to: string;
+      cmp_from?: string;
+      cmp_to?: string;
+    }) =>
+      this.get<AnalyticsDoctorDetail>(
+        `/api/v1/analytics/doctor-detail?${new URLSearchParams(
+          Object.fromEntries(
+            Object.entries(params).filter(([, v]) => v !== undefined && v !== ''),
+          ) as Record<string, string>,
+        ).toString()}`,
+      ),
     /** Excel/PDF hisobot: davrdagi barcha xizmatlar */
     servicesReport: (params?: { preset?: string; from?: string; to?: string }) =>
       this.get<AnalyticsServicesReport>(
@@ -3816,7 +3863,13 @@ export class ClaryApiClient {
 
     /** Pul markazi (rahbar): pul qayerda, majburiyatlar, davr va o'tgan davr bilan farq. */
     moneyCenter: (
-      params: { preset?: string; from?: string; to?: string; cmp_from?: string; cmp_to?: string } = {},
+      params: {
+        preset?: string;
+        from?: string;
+        to?: string;
+        cmp_from?: string;
+        cmp_to?: string;
+      } = {},
     ) =>
       this.get<MoneyCenter>(
         `/api/v1/finance-report/money-center?${new URLSearchParams(params as Record<string, string>).toString()}`,

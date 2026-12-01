@@ -27,11 +27,8 @@ import {
   Boxes,
   ShieldCheck,
   Building2,
-  Receipt,
   BookUser,
   PhoneCall,
-  PiggyBank,
-  FileBarChart2,
 } from 'lucide-react';
 
 import type { PermissionKey } from '@clary/schemas';
@@ -178,21 +175,17 @@ export function useNavGroups(): NavGroup[] {
         ],
       },
       {
-        // RAHBAR — 1 joyda: pul qayerda, 1 tugmali hisobotlar, oyni yopish.
-        // Qolgan moliya bo'limlari (bank, soliq, byudjet…) "Moliya" guruhida.
+        // RAHBAR — bitta joy: Analitika (umumiy, pul, shifokorlar, xizmatlar,
+        // hisobotlar, quruvchi/oy yopish). Ilgari Pul markazi, Hisobotlar va
+        // Hisobot quruvchi alohida bandlar edi (UX reja 2-1).
         key: 'owner',
         title: t('nav.group.owner', 'Rahbar'),
         items: [
           {
-            to: '/money',
-            icon: PiggyBank,
-            label: t('nav.moneyCenter', 'Pul markazi'),
-            requires: ['analytics.view_clinic'],
-          },
-          {
-            to: '/reports',
-            icon: FileBarChart2,
-            label: t('nav.reports', 'Hisobotlar'),
+            to: '/analytics',
+            icon: BarChart3,
+            label: t('nav.analyticsHub', 'Analitika · pul · hisobotlar'),
+            // Klinika tushumi/foydasi — faqat rahbariyat.
             requires: ['analytics.view_clinic'],
           },
         ],
@@ -202,14 +195,6 @@ export function useNavGroups(): NavGroup[] {
         title: t('nav.group.finance', 'Moliya'),
         items: [
           { to: '/cashier', icon: Wallet, label: t('nav.cashier'), requires: ['cashier.view'] },
-          {
-            // Davr hisoboti + oy yopish. Ilgari faqat buyruq palitrasidan
-            // topilardi va shu sababli hech kim undan foydalanmasdi.
-            to: '/analytics/builder',
-            icon: Receipt,
-            label: t('nav.financeReport', 'Hisobot quruvchi'),
-            requires: ['analytics.view_clinic'],
-          },
           {
             to: '/journal',
             icon: FileText,
@@ -292,14 +277,6 @@ export function useNavGroups(): NavGroup[] {
               'cashier.close_shift',
               'appointments.create',
             ],
-          },
-          {
-            to: '/analytics',
-            icon: BarChart3,
-            label: t('nav.analytics'),
-            // Klinika tushumi/foydasi — faqat rahbariyat. Shifokor o'z
-            // statistikasini shifokor sahifasidagi "statistika" oynasida ko'radi.
-            requires: ['analytics.view_clinic'],
           },
           {
             to: '/marketing',

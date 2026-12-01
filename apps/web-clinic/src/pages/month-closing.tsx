@@ -72,7 +72,7 @@ export function MonthClosingPage() {
       <div className="rounded-md border border-sky-300 bg-sky-50 p-3 text-xs text-sky-900 dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-sky-200">
         Bu sahifa <b>buxgalteriya davrini</b> yopadi (amortizatsiya, GL balansi, soliq). Kassadagi
         naqdni seyfga o‘tkazib, kassa hisobotini yopish uchun{' '}
-        <a className="font-semibold underline" href="/analytics/builder">
+        <a className="font-semibold underline" href="/analytics?tab=quruvchi">
           Hisobot quruvchi → Moliyaviy hisobot
         </a>{' '}
         bo‘limiga o‘ting.

@@ -1211,7 +1211,10 @@ export class CashierService {
         };
       }
       // Migratsiyasiz baza: faqat boshi va oxiri.
-      const [open, close] = await Promise.all([balances(dayBefore(range.from)), balances(range.to)]);
+      const [open, close] = await Promise.all([
+        balances(dayBefore(range.from)),
+        balances(range.to),
+      ]);
       const mk = (place: Place['place']): Place => ({
         place,
         opening: open[place],
@@ -1224,7 +1227,11 @@ export class CashierService {
         last_out: null,
         last_transfer: null,
       });
-      return { degraded: true, places: [mk('cash'), mk('safe'), mk('pending'), mk('bank')], daily: [] };
+      return {
+        degraded: true,
+        places: [mk('cash'), mk('safe'), mk('pending'), mk('bank')],
+        daily: [],
+      };
     };
 
     const [cur, prev, pl, pending] = await Promise.all([
@@ -2610,7 +2617,10 @@ class CashierController {
     const cmp =
       isIsoDay(cmpFrom) && isIsoDay(cmpTo)
         ? { from: cmpFrom, to: cmpTo }
-        : comparisonRange(range, PERIOD_PRESETS.has(preset ?? '') ? (preset as PeriodPreset) : undefined);
+        : comparisonRange(
+            range,
+            PERIOD_PRESETS.has(preset ?? '') ? (preset as PeriodPreset) : undefined,
+          );
     return this.svc.overview(u.clinicId, reg, range, cmp);
   }
 

@@ -20,11 +20,13 @@ import { fetchAllRows } from '../../common/fetch-all';
 import { SupabaseService } from '../../common/services/supabase.service';
 import {
   addDays,
+  isIsoDay,
   presetRange,
   tashkentBounds,
   tashkentDate,
   tashkentDayOf,
 } from '../../common/tashkent-range';
+import { comparisonRange } from '@clary/utils';
 import { QUERY_DIMENSIONS, QUERY_GRAINS } from './semantic';
 
 // =============================================================================
@@ -497,6 +499,174 @@ export class AnalyticsService {
     };
   }
 
+  /**
+   * Bitta shifokor paneli (UX reja 2-4): kunma-kun bemorlar/qabullar/tushum,
+   * xizmatlar kesimi, soat × hafta kuni, oxirgi cheklar, ulush va to'langan
+   * maosh. Ta'rif doctorReport bilan bir xil (chekdagi shifokor, bo'lmasa
+   * qabul shifokori; xizmatlar jami > 0). Faqat SHU shifokorning cheklari
+   * o'qiladi (ikki so'rov) — butun klinika emas.
+   */
+  async doctorDetail(
+    clinicId: string,
+    doctorId: string,
+    range: { from: string; to: string },
+    cmp: { from: string; to: string },
+  ) {
+    type Tx = {
+      id: string;
+      created_at: string;
+      patient_id: string | null;
+      patient: { full_name: string | null } | null;
+      items: ReportTx['items'];
+    };
+    const sel =
+      'id, created_at, patient_id, patient:patients(full_name), ' +
+      'items:transaction_items(service_id, lab_test_id, diagnostic_type_id, ' +
+      'medication_id, service_name_snapshot, quantity, final_amount_uzs)';
+    const load = async (from: string, to: string): Promise<Tx[]> => {
+      const { startIso, endIso } = tashkentBounds(from, to);
+      const base = (columns: string) =>
+        this.db()
+          .from('transactions')
+          .select(columns)
+          .eq('clinic_id', clinicId)
+          .eq('is_void', false)
+          .eq('kind', 'payment')
+          .gte('amount_uzs', 0)
+          .gte('created_at', startIso)
+          .lt('created_at', endIso);
+      const [direct, viaAppt] = await Promise.all([
+        fetchAllRows<Tx>(
+          (a, b) => base(sel).eq('doctor_id', doctorId).order('created_at').order('id').range(a, b),
+          1000,
+          DOCTOR_REPORT_MAX_TX,
+        ),
+        fetchAllRows<Tx>(
+          (a, b) =>
+            base(`${sel}, appointment:appointments!inner(doctor_id)`)
+              .is('doctor_id', null)
+              .eq('appointment.doctor_id', doctorId)
+              .order('created_at')
+              .order('id')
+              .range(a, b),
+          1000,
+          DOCTOR_REPORT_MAX_TX,
+        ),
+      ]);
+      return [...direct, ...viaAppt].sort((x, y) => x.created_at.localeCompare(y.created_at));
+    };
+    const sumOf = (t: Tx) =>
+      (t.items ?? []).reduce((s, i) => s + Number(i.final_amount_uzs ?? 0), 0);
+
+    const [txs, prevTxs, rows, payouts] = await Promise.all([
+      load(range.from, range.to),
+      load(cmp.from, cmp.to),
+      this.doctorRows(clinicId, range.from, range.to),
+      this.db()
+        .from('doctor_payouts')
+        .select('net_uzs, paid_at, created_at')
+        .eq('clinic_id', clinicId)
+        .eq('doctor_id', doctorId)
+        .eq('status', 'paid')
+        .gte('paid_at', tashkentBounds(range.from, range.to).startIso)
+        .lt('paid_at', tashkentBounds(range.from, range.to).endIso),
+    ]);
+
+    const valid = txs.filter((t) => sumOf(t) > 0);
+    const daily = new Map<
+      string,
+      { day: string; visits: number; revenue: number; pts: Set<string> }
+    >();
+    const services = new Map<
+      string,
+      { service_name: string; count: number; revenue_uzs: number }
+    >();
+    const grid: number[][] = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
+    const patients = new Set<string>();
+    let revenue = 0;
+    for (const t of valid) {
+      const sum = sumOf(t);
+      revenue += sum;
+      const day = tashkentDayOf(t.created_at);
+      const d = daily.get(day) ?? { day, visits: 0, revenue: 0, pts: new Set<string>() };
+      d.visits += 1;
+      d.revenue += sum;
+      if (t.patient_id) {
+        d.pts.add(t.patient_id);
+        patients.add(t.patient_id);
+      }
+      daily.set(day, d);
+      const local = new Date(new Date(t.created_at).getTime() + 5 * 3_600_000);
+      const row = grid[local.getUTCDay()];
+      if (row) row[local.getUTCHours()] = (row[local.getUTCHours()] ?? 0) + 1;
+      for (const i of t.items ?? []) {
+        const name = i.service_name_snapshot ?? '—';
+        const key =
+          i.service_id ?? i.lab_test_id ?? i.diagnostic_type_id ?? i.medication_id ?? name;
+        const cur = services.get(key) ?? { service_name: name, count: 0, revenue_uzs: 0 };
+        cur.count += Math.max(Number(i.quantity ?? 1), 1);
+        cur.revenue_uzs += Number(i.final_amount_uzs ?? 0);
+        services.set(key, cur);
+      }
+    }
+
+    // Davrdagi har bir kun (bo'sh kunlar 0 bilan) — grafik bo'shliqsiz chiqadi.
+    const days: Array<{ day: string; visits: number; patients: number; revenue: number }> = [];
+    for (let d = range.from; d <= range.to && days.length < 400; d = addDays(d, 1)) {
+      const r = daily.get(d);
+      days.push({
+        day: d,
+        visits: r?.visits ?? 0,
+        patients: r?.pts.size ?? 0,
+        revenue: r?.revenue ?? 0,
+      });
+    }
+
+    const prevValid = prevTxs.filter((t) => sumOf(t) > 0);
+    const prevPatients = new Set(prevValid.map((t) => t.patient_id).filter(Boolean));
+    const row = rows.find((r) => r.doctor_id === doctorId);
+    const paid = ((payouts.data ?? []) as Array<{ net_uzs: number }>).reduce(
+      (s, p) => s + Number(p.net_uzs ?? 0),
+      0,
+    );
+
+    return {
+      range,
+      cmp,
+      doctor: { id: doctorId, name: row?.doctor_name ?? null },
+      totals: {
+        revenue_uzs: revenue,
+        visits: valid.length,
+        patients: patients.size,
+        avg_check_uzs: valid.length ? Math.round(revenue / valid.length) : 0,
+        commission_uzs: Number(row?.commission_uzs ?? 0),
+        paid_uzs: paid,
+        active_days: days.filter((d) => d.visits > 0).length,
+      },
+      previous: {
+        revenue_uzs: prevValid.reduce((s, t) => s + sumOf(t), 0),
+        visits: prevValid.length,
+        patients: prevPatients.size,
+      },
+      daily: days,
+      services: [...services.values()].sort(
+        (a, b) => b.revenue_uzs - a.revenue_uzs || b.count - a.count,
+      ),
+      heatmap: grid,
+      recent: valid
+        .slice(-30)
+        .reverse()
+        .map((t) => ({
+          at: t.created_at,
+          patient_id: t.patient_id,
+          patient_name: t.patient?.full_name ?? null,
+          services: (t.items ?? []).map((i) => i.service_name_snapshot ?? '—'),
+          amount_uzs: sumOf(t),
+        })),
+      truncated: txs.length >= DOCTOR_REPORT_MAX_TX,
+    };
+  }
+
   async serviceDetail(clinicId: string, from: string, to: string) {
     const rows = await this.serviceRows(clinicId, from, to, 20);
     return rows.map((s) => ({
@@ -870,6 +1040,24 @@ class AnalyticsController {
   allDoctors(@CurrentUser() u: { clinicId: string | null }, @Query() q: RangeQuery) {
     const { from, to } = this.range(q);
     return this.svc.allDoctors(this.clinic(u), from, to);
+  }
+
+  /** Bitta shifokor paneli: kunma-kun, xizmatlar, heatmap, oxirgi cheklar. */
+  @Get('doctor-detail')
+  @RequirePerm(CLINIC_MONEY)
+  doctorDetail(
+    @CurrentUser() u: { clinicId: string | null },
+    @Query() q: RangeQuery & { doctor_id?: string; cmp_from?: string; cmp_to?: string },
+  ) {
+    if (!q.doctor_id || !UUID_RE.test(q.doctor_id)) {
+      throw new BadRequestException("doctor_id noto'g'ri");
+    }
+    const range = this.range(q);
+    const cmp =
+      isIsoDay(q.cmp_from) && isIsoDay(q.cmp_to)
+        ? { from: q.cmp_from, to: q.cmp_to }
+        : comparisonRange(range);
+    return this.svc.doctorDetail(this.clinic(u), q.doctor_id, range, cmp);
   }
 
   @Get('service-detail')

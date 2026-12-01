@@ -1,33 +1,20 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
-import { Download, FileBarChart2, FileSpreadsheet, Send, Star, StarOff } from 'lucide-react';
+import { Download, FileSpreadsheet, Send, Star, StarOff } from 'lucide-react';
 import { toast } from 'sonner';
 import type { FinanceRegister, FinanceReport, FinanceSection } from '@clary/api-client';
-import { Button, Card, CardContent, Input } from '@clary/ui-web';
+import { Button, Card, CardContent } from '@clary/ui-web';
 
 import { api } from '@/lib/api';
-import { cycleRange, prevCycleRange } from '@/lib/finance-periods';
-import { useClosingDay } from '@/hooks/use-closing-day';
+import type { Period } from '@/components/period/period-picker';
 
 // =============================================================================
-// HISOBOTLAR — rahbar uchun "1 tugma" katalogi (A2)
+// ANALITIKA → HISOBOTLAR (sobiq /reports, UX reja 2-3)
 // =============================================================================
-// Har kartochka — tayyor hisobot: davr tanlanadi, bir bosishda PDF (A4), Excel
-// (CSV) yoki Telegram'ga (ega chatlariga) ketadi. Hammasi oylik moliyaviy
-// hisobot dvigatelidan (finance-report) — raqamlar Pul markazi bilan bir xil.
-// "Sevimlilar" — tez-tez olinadigan hisobotlar shu qurilmada yuqorida turadi.
+// Har kartochka — tayyor hisobot: davr sahifaning yagona davr tanlagichidan,
+// bir bosishda PDF (A4), Excel (CSV) yoki Telegram'ga. Raqamlar oylik
+// moliyaviy hisobot dvigatelidan — "Pul" tabi bilan bir xil.
 // =============================================================================
-
-type PeriodKey = 'today' | 'yesterday' | 'week' | 'cycle' | 'prev_cycle' | 'custom';
-const PERIODS: Array<{ k: PeriodKey; label: string }> = [
-  { k: 'today', label: 'Bugun' },
-  { k: 'yesterday', label: 'Kecha' },
-  { k: 'week', label: '7 kun' },
-  { k: 'cycle', label: 'Moliyaviy oy' },
-  { k: 'prev_cycle', label: "O'tgan moliyaviy oy" },
-  { k: 'custom', label: 'Boshqa' },
-];
 
 type ReportDef = {
   id: string;
@@ -103,10 +90,6 @@ function readFavs(): string[] {
   }
 }
 
-function iso(d: Date): string {
-  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' });
-}
-
 /** Hisobot qatorlari → CSV (Excel'da ochiladi; BOM bilan, kirill buzilmaydi). */
 function reportToCsv(r: FinanceReport, title: string): string {
   const rows: string[][] = [
@@ -130,28 +113,10 @@ function download(name: string, blob: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function ReportsPage() {
-  const closingDay = useClosingDay();
-  const [period, setPeriod] = useState<PeriodKey>('cycle');
-  const [cFrom, setCFrom] = useState('');
-  const [cTo, setCTo] = useState('');
+export function ReportsTab({ period, onTab }: { period: Period; onTab: (t: string) => void }) {
   const [favs, setFavs] = useState<string[]>(readFavs);
   const [busy, setBusy] = useState<string | null>(null);
-
-  const range = useMemo(() => {
-    const now = new Date();
-    if (period === 'today') return { from: iso(now), to: iso(now) };
-    if (period === 'yesterday') {
-      const y = new Date(now.getTime() - 86_400_000);
-      return { from: iso(y), to: iso(y) };
-    }
-    if (period === 'week') {
-      return { from: iso(new Date(now.getTime() - 6 * 86_400_000)), to: iso(now) };
-    }
-    if (period === 'cycle') return cycleRange(closingDay);
-    if (period === 'prev_cycle') return prevCycleRange(closingDay);
-    return cFrom && cTo ? { from: cFrom, to: cTo } : null;
-  }, [period, closingDay, cFrom, cTo]);
+  const range = period.ready ? { from: period.from, to: period.to } : null;
 
   const tg = useQuery({
     queryKey: ['telegram-reports-status'],
@@ -198,60 +163,25 @@ export function ReportsPage() {
       /* ignore */
     }
   };
-
   const sorted = [...REPORTS].sort(
     (a, b) => Number(favs.includes(b.id)) - Number(favs.includes(a.id)),
   );
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-            <FileBarChart2 className="text-primary h-6 w-6" /> Hisobotlar
-          </h1>
-          <p className="text-muted-foreground mt-1 text-sm">
-            Davrni tanlang — har hisobot bir bosishda PDF, Excel yoki Telegram.{' '}
-            <Link to="/money" className="text-primary hover:underline">
-              Pul markazi →
-            </Link>
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {PERIODS.map((p) => (
-            <Button
-              key={p.k}
-              size="sm"
-              variant={period === p.k ? 'default' : 'outline'}
-              onClick={() => setPeriod(p.k)}
-            >
-              {p.label}
-            </Button>
-          ))}
-          {period === 'custom' && (
-            <>
-              <Input
-                type="date"
-                value={cFrom}
-                onChange={(e) => setCFrom(e.target.value)}
-                className="h-8 w-36"
-              />
-              <Input
-                type="date"
-                value={cTo}
-                onChange={(e) => setCTo(e.target.value)}
-                className="h-8 w-36"
-              />
-            </>
-          )}
-        </div>
-      </div>
-      {range && (
-        <p className="text-muted-foreground -mt-2 text-xs">
-          Davr: {range.from} — {range.to}
-        </p>
-      )}
-
+    <div className="space-y-3">
+      <p className="text-muted-foreground text-sm">
+        Davr: <b className="text-foreground">{period.label}</b>. Har hisobot bir bosishda PDF, Excel
+        yoki Telegram. Shifokor va xizmatlar hisobotlari — o‘z tablarida; batafsil hisobot va oy
+        yopish —{' '}
+        <button
+          type="button"
+          className="text-primary hover:underline"
+          onClick={() => onTab('quruvchi')}
+        >
+          Quruvchi
+        </button>
+        .
+      </p>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {sorted.map((def) => {
           const fav = favs.includes(def.id);
@@ -267,6 +197,7 @@ export function ReportsPage() {
                   <button
                     type="button"
                     title={fav ? 'Sevimlilardan olib tashlash' : 'Sevimlilarga'}
+                    aria-label={fav ? 'Sevimlilardan olib tashlash' : 'Sevimlilarga qo‘shish'}
                     onClick={() => toggleFav(def.id)}
                     className="text-muted-foreground hover:text-primary"
                   >
@@ -313,14 +244,6 @@ export function ReportsPage() {
           );
         })}
       </div>
-
-      <p className="text-muted-foreground text-xs">
-        Batafsil (chuqur izlanish, oyni yopish) —{' '}
-        <Link to="/analytics/builder" className="text-primary hover:underline">
-          Hisobot quruvchi
-        </Link>
-        . Avtomatik jadval (har kuni / har oy Telegramga) — o‘sha sahifadagi "Jadval" bo‘limi.
-      </p>
     </div>
   );
 }
