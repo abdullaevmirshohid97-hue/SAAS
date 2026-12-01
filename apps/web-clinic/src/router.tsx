@@ -69,6 +69,7 @@ import { ReviewsPage } from './pages/reviews';
 import { WebProfilePage } from './pages/settings/web-profile';
 import { JournalLayoutSettingsPage } from './pages/settings/journal-layout';
 import { SettingsAppearancePage } from './pages/settings/appearance';
+import { SettingsAppsPage } from './pages/settings/apps';
 import { SettingsSecurityPage } from './pages/settings/security';
 import { SettingsBlankPage } from './pages/settings/blank';
 import { DataAdminPage } from './pages/settings/data-admin';
@@ -196,6 +197,7 @@ const routes: RouteObject[] = [
           { path: 'subscription', element: <SettingsSubscriptionPage /> },
           { path: 'journal-layout', element: <JournalLayoutSettingsPage /> },
           { path: 'appearance', element: <SettingsAppearancePage /> },
+          { path: 'apps', element: <SettingsAppsPage /> },
           { path: 'security', element: <SettingsSecurityPage /> },
           { path: 'blanka', element: <SettingsBlankPage /> },
           { path: 'trash', element: <SettingsTrashPage /> },

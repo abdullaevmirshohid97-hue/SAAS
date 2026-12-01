@@ -61,6 +61,7 @@ export function SettingsLayout() {
       title: 'Klinika',
       links: [
         { to: '/settings/clinic', label: 'Umumiy' },
+        { to: '/settings/apps', label: 'Ilovalar (Windows, Android QR)' },
         { to: '/settings/staff', label: 'Xodimlar (kirish)' },
         { to: '/settings/staff-profiles', label: 'Xodimlar anketasi' },
         { to: '/settings/shift-operators', label: 'Navbatchilar (PIN)' },

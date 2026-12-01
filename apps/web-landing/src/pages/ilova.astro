@@ -1,0 +1,109 @@
+---
+import Base from '../layouts/Base.astro';
+
+// =============================================================================
+// /ilova — Android ilovani QR orqali yuklab olish (UX reja 7-3)
+// =============================================================================
+// Klinika Sozlamalar → Ilovalar sahifasidagi QR shu yerga olib keladi:
+//   clary.uz/ilova?r=bemor|xodim|hamshira&c=<klinika>
+// Sahifa: APK yuklab olish, o'rnatish yo'riqnomasi va o'rnatilgan ilovani shu
+// rol bilan ochish (clary://?r=…&c=…). APK: scripts/mobile-apk-publish.ps1
+// → /var/www/download/Clary.apk. Fayl hali yo'q bo'lsa — halol xabar.
+// =============================================================================
+
+const APK = '/download/Clary.apk';
+---
+
+<Base
+  title="Clary ilovasini yuklab olish"
+  description="Clary Android ilovasi — xodimlar, hamshiralar va bemorlar uchun."
+  noindex
+>
+  <section class="container mx-auto max-w-xl px-4 py-12">
+    <p id="role-chip" class="mx-auto w-fit rounded-full bg-blue-50 px-3 py-1 text-sm font-semibold text-blue-800">
+      Clary ilovasi
+    </p>
+    <h1 id="title" class="mt-4 text-center text-3xl font-bold">Clary ilovasini o‘rnating</h1>
+    <p id="lead" class="mt-3 text-center text-muted-foreground">
+      Android telefon uchun. Kirish — Google akkauntingiz bilan.
+    </p>
+
+    <a
+      id="apk-btn"
+      href={APK}
+      class="mt-8 block rounded-xl bg-[#2563EB] px-4 py-4 text-center text-lg font-semibold text-white hover:bg-[#1D4ED8]"
+    >
+      Android ilovani yuklab olish
+    </a>
+    <p id="apk-missing" hidden class="mt-3 rounded-lg border border-dashed px-4 py-3 text-center text-sm text-muted-foreground">
+      Ilova fayli hozir yangilanmoqda. Birozdan keyin qayta urinib ko‘ring yoki klinika qabulxonasiga murojaat qiling.
+    </p>
+
+    <ol class="mt-8 space-y-4 text-sm">
+      <li class="rounded-xl border bg-card p-4">
+        <b>1. Yuklab oling.</b> Yuqoridagi tugmani bosing — <code>Clary.apk</code> fayli yuklanadi.
+      </li>
+      <li class="rounded-xl border bg-card p-4">
+        <b>2. O‘rnating.</b> Telefon «Noma’lum manbalardan o‘rnatish» haqida so‘rasa — «Sozlamalar» → ruxsat bering, so‘ng «O‘rnatish».
+      </li>
+      <li class="rounded-xl border bg-card p-4">
+        <b>3. Kiring.</b> <span id="step3">Ilovani oching va «Google bilan kirish»ni tanlang.</span>
+        <a
+          id="open-btn"
+          href="clary://"
+          class="mt-3 block rounded-lg border px-4 py-2.5 text-center font-semibold text-[#2563EB]"
+        >
+          Ilova o‘rnatilgan — ochish
+        </a>
+      </li>
+    </ol>
+  </section>
+
+  <script is:inline>
+    (function () {
+      var sp = new URLSearchParams(location.search);
+      var r = sp.get('r');
+      var c = sp.get('c');
+      var roles = {
+        bemor: {
+          chip: 'Bemorlar uchun',
+          title: 'Klinikadagi tarixingiz — telefoningizda',
+          lead: 'Tashriflar, cheklar, tahlillar, retseptlar, to‘lovlar va oldindan navbat.',
+          step3: 'Ilovani oching → «Men bemorman» → «Google bilan kirish». Qabulxonaga aytgan Gmail manzilingizni tanlang — tarixingiz avtomatik chiqadi.',
+        },
+        xodim: {
+          chip: 'Xodimlar uchun',
+          title: 'Clary — ish telefoningizda',
+          lead: 'Navbat, ish ekrani, maosh va bemorlar. Shifokor, qabulxona, kassir uchun.',
+          step3: 'Ilovani oching → «Men xodimman» → «Google bilan kirish» (klinika ro‘yxatidagi Gmail).',
+        },
+        hamshira: {
+          chip: 'Hamshiralar uchun',
+          title: 'Hamshira topshiriqlari — telefoningizda',
+          lead: 'Statsionar topshiriqlari, bemor chaqiruvlari va smena jadvali.',
+          step3: 'Ilovani oching → «Men xodimman» → «Google bilan kirish».',
+        },
+      };
+      var x = roles[r];
+      if (x) {
+        document.getElementById('role-chip').textContent = x.chip;
+        document.getElementById('title').textContent = x.title;
+        document.getElementById('lead').textContent = x.lead;
+        document.getElementById('step3').textContent = x.step3;
+      }
+      var q = new URLSearchParams();
+      if (r) q.set('r', r);
+      if (c) q.set('c', c);
+      document.getElementById('open-btn').setAttribute('href', 'clary://' + (q.toString() ? '?' + q.toString() : ''));
+      // APK serverda bormi? Yo'q bo'lsa tugma o'rniga halol xabar.
+      fetch('/download/Clary.apk', { method: 'HEAD' })
+        .then(function (res) {
+          if (!res.ok) throw new Error('missing');
+        })
+        .catch(function () {
+          document.getElementById('apk-btn').hidden = true;
+          document.getElementById('apk-missing').hidden = false;
+        });
+    })();
+  </script>
+</Base>

@@ -27,14 +27,16 @@ clary.uz {
   # Desktop (Windows) o'rnatuvchisi va auto-update manifesti — /var/www/download.
   # Astro /download SAHIFASI bilan to'qnashmaydi: faqat aniq fayl turlari.
   # scripts/desktop-release.ps1 shu papkaga yuklaydi.
-  @clary_dl path /download/*.exe /download/*.sig /download/latest.json
+  # Android ilova (UX reja 7-4): scripts/mobile-apk-publish.ps1 → /var/www/download/Clary.apk
+  @clary_dl path /download/*.exe /download/*.sig /download/latest.json /download/*.apk
   handle @clary_dl {
     root * /var/www
     # Doimiy nomli o'rnatuvchi va manifest har relizda almashadi — keshlanmasin
-    @dl_fresh path /download/latest.json /download/Clary_x64-setup.exe
+    @dl_fresh path /download/latest.json /download/Clary_x64-setup.exe /download/Clary.apk
     header @dl_fresh Cache-Control "no-cache"
     header /download/latest.json Access-Control-Allow-Origin "*"
     header /download/*.exe Content-Disposition "attachment"
+    header /download/*.apk Content-Type "application/vnd.android.package-archive"
     file_server
   }
 
