@@ -206,6 +206,15 @@ export class WarehouseApiController {
     return this.catalog.generateBarcode(await this.a(req), id);
   }
 
+  @Put('products/:id/location')
+  async setProductLocation(
+    @Req() req: WarehouseRequest,
+    @Param('id', UUID) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.catalog.setProductLocation(await this.a(req), id, body);
+  }
+
   // --- Mahsulot suratlari ---------------------------------------------------------
   @Get('products/:id/images')
   async productImages(@Req() req: WarehouseRequest, @Param('id', UUID) id: string) {
@@ -275,6 +284,30 @@ export class WarehouseApiController {
     @Body() body: unknown,
   ) {
     return this.catalog.updateWarehouse(await this.a(req), id, body);
+  }
+
+  // Joylar (polka/yacheyka): A1, A2 … — mahsulot qaysi polkada turgani.
+  @Get('warehouses/:id/locations')
+  async locations(@Req() req: WarehouseRequest, @Param('id', UUID) id: string) {
+    return this.catalog.listLocations(await this.a(req), id);
+  }
+
+  @Post('warehouses/:id/locations')
+  async createLocations(
+    @Req() req: WarehouseRequest,
+    @Param('id', UUID) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.catalog.createLocations(await this.a(req), id, body);
+  }
+
+  @Patch('locations/:id')
+  async updateLocation(
+    @Req() req: WarehouseRequest,
+    @Param('id', UUID) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.catalog.updateLocation(await this.a(req), id, body);
   }
 
   // --- Hujjatlar --------------------------------------------------------------------
@@ -481,6 +514,30 @@ export class WarehouseApiController {
     @Query() q: Q,
   ) {
     return this.money.statement(await this.a(req), 'supplier', id, q);
+  }
+
+  // Shartnoma nusxalari (rasm/PDF) va boshqa hujjatlar.
+  @Get('suppliers/:id/files')
+  async supplierFiles(@Req() req: WarehouseRequest, @Param('id', UUID) id: string) {
+    return this.media.listSupplierFiles(await this.a(req), id);
+  }
+
+  @Post('suppliers/:id/files')
+  async addSupplierFile(
+    @Req() req: WarehouseRequest,
+    @Param('id', UUID) id: string,
+    @Body() body: unknown,
+  ) {
+    return this.media.addSupplierFile(await this.a(req), id, body);
+  }
+
+  @Delete('suppliers/:id/files/:mediaId')
+  async removeSupplierFile(
+    @Req() req: WarehouseRequest,
+    @Param('id', UUID) id: string,
+    @Param('mediaId', UUID) mediaId: string,
+  ) {
+    return this.media.removeSupplierFile(await this.a(req), id, mediaId);
   }
 
   // --- Kassa, to'lovlar, smena -------------------------------------------------------------

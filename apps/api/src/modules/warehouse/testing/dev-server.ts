@@ -267,8 +267,13 @@ async function seed(app: INestApplication, tenantId: string, ownerId: string) {
   const media = app.get(WarehouseMediaService);
   const existing = await catalog.listProducts(A, { limit: '1' });
   if (existing.total > 0) return;
-  const wh = await catalog.createWarehouse(A, { code: 'main', name: 'Asosiy ombor' });
+  // 2.2.0 migratsiyasi 'Asosiy ombor' (ASOSIY) ni o'zi yaratadi — shuni ishlatamiz.
+  const whs = (await catalog.listWarehouses(A)) as Array<{ id: string; code: string }>;
+  const wh =
+    whs.find((w) => w.code === 'ASOSIY') ??
+    (await catalog.createWarehouse(A, { code: 'main', name: 'Asosiy ombor' }));
   await catalog.createWarehouse(A, { code: 'shop', name: 'Do‘kon', kind: 'store' });
+  await catalog.createLocations(A, wh.id, { codes: ['A1', 'A2', 'A3', 'B1', 'B2'] });
   const sup = (await money.saveParty(A, 'supplier', null, {
     name: 'Oila Savdo MChJ',
     phone: '+998901112233',

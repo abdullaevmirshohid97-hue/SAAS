@@ -177,7 +177,7 @@ describe.skipIf(!PG_URL)('Sklad 2.0 — haqiqiy PostgreSQL', () => {
       );
       await tx([[L, [w1, p, 'sale', 3, 0, 'sales_order', so, 'Sotuv S-1']]]);
 
-      expect(await migrateTenantDatabase(c)).toEqual(['2.0.0', '2.1.0']);
+      expect(await migrateTenantDatabase(c)).toEqual(['2.0.0', '2.1.0', '2.2.0']);
       const docsR = await c.query(
         `SELECT doc_type, number, status, total FROM stock_documents ORDER BY number`,
       );

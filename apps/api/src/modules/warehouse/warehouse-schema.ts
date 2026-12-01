@@ -681,10 +681,100 @@ const V2_1_0: readonly string[] = [
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS image_id UUID REFERENCES media(id) ON DELETE SET NULL`,
 ];
 
+/**
+ * 2.2.0 — telefondagi birinchi haqiqiy sinovdan keyin (2026-12-01):
+ *   • yangi kompaniyada "Asosiy ombor" avtomatik (ombor bo'lmasa kirim boshi berk edi);
+ *   • omborda joylar (polka/yacheyka: A1, A2 …) va mahsulot qaysi polkada turgani;
+ *   • qadoq (ena) narxi — 1 quti = 15 dona, quti alohida narxda sotilishi mumkin;
+ *   • markirovka (DataMatrix): har dona kodi kirimda ro'yxatga olinadi, sotuvda yopiladi;
+ *   • yetkazib beruvchi anketasi (yuridik nomi, bank rekvizitlari, shartnoma) va
+ *     shartnoma nusxalari (rasm yoki PDF) — media egasi 'supplier'.
+ */
+const V2_2_0: readonly string[] = [
+  `INSERT INTO warehouses (code, name, kind)
+     SELECT 'ASOSIY', 'Asosiy ombor', 'main' WHERE NOT EXISTS (SELECT 1 FROM warehouses)`,
+
+  // --- Joylar (polka/yacheyka) --------------------------------------------------
+  `CREATE TABLE IF NOT EXISTS warehouse_locations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    warehouse_id UUID NOT NULL REFERENCES warehouses(id) ON DELETE CASCADE,
+    code TEXT NOT NULL CHECK (length(code) BETWEEN 1 AND 32),
+    name TEXT,
+    sort_order INT NOT NULL DEFAULT 0,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at ${ts},
+    updated_at ${ts}
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS ux_warehouse_locations_code
+     ON warehouse_locations (warehouse_id, lower(code))`,
+  // Mahsulot shu omborda qaysi joyda turadi (kirim/inventarizatsiyada yangilanadi).
+  `CREATE TABLE IF NOT EXISTS product_locations (
+    warehouse_id UUID NOT NULL REFERENCES warehouses(id) ON DELETE CASCADE,
+    product_id UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    location_id UUID NOT NULL REFERENCES warehouse_locations(id) ON DELETE CASCADE,
+    updated_by UUID,
+    updated_at ${ts},
+    PRIMARY KEY (warehouse_id, product_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_product_locations_location ON product_locations (location_id)`,
+  `ALTER TABLE stock_document_lines ADD COLUMN IF NOT EXISTS location_id UUID
+     REFERENCES warehouse_locations(id) ON DELETE SET NULL`,
+
+  // --- Qadoq (ena) narxi --------------------------------------------------------
+  `ALTER TABLE product_units ADD COLUMN IF NOT EXISTS sale_price NUMERIC(18, 2)
+     CHECK (sale_price IS NULL OR sale_price >= 0)`,
+
+  // --- Markirovka -----------------------------------------------------------------
+  `ALTER TABLE products ADD COLUMN IF NOT EXISTS marking_required BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE stock_document_lines ADD COLUMN IF NOT EXISTS marking_codes TEXT[]`,
+  `CREATE TABLE IF NOT EXISTS marking_codes (
+    code TEXT PRIMARY KEY,
+    raw TEXT NOT NULL,
+    product_id UUID NOT NULL REFERENCES products(id),
+    gtin TEXT,
+    serial TEXT,
+    lot_no TEXT,
+    expiry_date DATE,
+    status TEXT NOT NULL DEFAULT 'in_stock' CHECK (status IN ('in_stock', 'sold', 'written_off')),
+    warehouse_id UUID REFERENCES warehouses(id),
+    receipt_line_id UUID REFERENCES stock_document_lines(id) ON DELETE SET NULL,
+    out_line_id UUID REFERENCES stock_document_lines(id) ON DELETE SET NULL,
+    created_at ${ts},
+    updated_at ${ts}
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_marking_codes_product ON marking_codes (product_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_marking_codes_receipt ON marking_codes (receipt_line_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_marking_codes_out ON marking_codes (out_line_id)`,
+
+  // --- Yetkazib beruvchi anketasi ----------------------------------------------------
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS legal_name TEXT`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS contact_person TEXT`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS phone2 TEXT`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS bank_name TEXT`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS bank_account TEXT`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS mfo TEXT`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS vat_code TEXT`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS contract_no TEXT`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS contract_date DATE`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS contract_until DATE`,
+
+  // --- Media: yetkazib beruvchi hujjatlari + PDF -------------------------------------
+  `ALTER TABLE media DROP CONSTRAINT IF EXISTS media_owner_type_check`,
+  `ALTER TABLE media ADD CONSTRAINT media_owner_type_check
+     CHECK (owner_type IN ('product', 'document', 'supplier'))`,
+  `ALTER TABLE media DROP CONSTRAINT IF EXISTS media_ext_check`,
+  `ALTER TABLE media ADD CONSTRAINT media_ext_check CHECK (ext IN ('jpg', 'png', 'webp', 'pdf'))`,
+  `ALTER TABLE media DROP CONSTRAINT IF EXISTS media_thumb_ext_check`,
+  `ALTER TABLE media ADD CONSTRAINT media_thumb_ext_check
+     CHECK (thumb_ext IN ('jpg', 'png', 'webp', 'pdf'))`,
+  `ALTER TABLE media ADD COLUMN IF NOT EXISTS file_name TEXT`,
+];
+
 export const WAREHOUSE_MIGRATIONS: readonly WarehouseMigration[] = [
   { version: '1.1.0', statements: BASELINE_1_1_0 },
   { version: '2.0.0', statements: V2_0_0 },
   { version: '2.1.0', statements: V2_1_0 },
+  { version: '2.2.0', statements: V2_2_0 },
 ];
 
 export const WAREHOUSE_SCHEMA_VERSION =

@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 
+import { barcodeLookupKeys } from '@clary/utils';
+
 import { assertWarehouse, hasPerm, requirePerm, type Actor } from './warehouse-access';
 import { auditEvent, nextSequence, num, parseInput, WarehouseTenantDb } from './warehouse-db';
 import {
@@ -32,6 +34,7 @@ import {
   tashkentToday,
 } from './warehouse-posting';
 import { listMedia, PRODUCT_IMAGE_COLS, PRODUCT_IMAGE_JOIN, withImage } from './warehouse-media';
+import { markingKey, type MarkingCode } from './warehouse-utils';
 import { DOC_PERMISSION } from './warehouse-rbac';
 import { WarehouseSettingsService, type Settings } from './warehouse-settings';
 
@@ -81,6 +84,8 @@ type LineRow = {
   expiry_date: string | null;
   source_line_id: string | null;
   unit_label: string | null;
+  location_id: string | null;
+  marking_codes: string[] | null;
 };
 
 type Product = {
@@ -93,6 +98,9 @@ type Product = {
   sale_price: string;
   wholesale_price: string | null;
   is_active: boolean;
+  barcode: string | null;
+  marking_required: boolean;
+  unit_barcodes: string[] | null;
 };
 
 type Onhand = { qty: number; reserved: number; avg: number };
@@ -251,6 +259,7 @@ export class WarehouseDocumentsService {
         `SELECT li.*, to_char(li.expiry_date, 'YYYY-MM-DD') AS expiry_date,
                 p.name AS product_name, p.sku, p.barcode, p.base_unit, p.mxik_code, p.package_code, p.vat_rate, p.sale_price,
                 lt.lot_no AS lot_lot_no, to_char(lt.expiry_date, 'YYYY-MM-DD') AS lot_expiry,
+                loc.code AS location_code,
                 COALESCE((SELECT sum(r.quantity) FROM stock_document_lines r JOIN stock_documents rd ON rd.id = r.document_id
                            WHERE r.source_line_id = li.id AND rd.doc_type = 'return_in' AND rd.status = 'posted'), 0) AS returned_qty,
                 COALESCE((SELECT sum(l.quantity * l.unit_cost) FROM stock_ledger l
@@ -259,6 +268,7 @@ export class WarehouseDocumentsService {
            FROM stock_document_lines li
            JOIN products p ON p.id = li.product_id
            LEFT JOIN stock_lots lt ON lt.id = li.lot_id
+           LEFT JOIN warehouse_locations loc ON loc.id = li.location_id
            ${PRODUCT_IMAGE_JOIN}
           WHERE li.document_id = $1
           ORDER BY li.line_no`,
@@ -464,6 +474,7 @@ export class WarehouseDocumentsService {
         warnings.push(`${p.name}: mahsulot arxivda`);
       }
     }
+    await this.checkLineExtras(c, input, products);
     const rate = input.currency === 'UZS' ? 1 : (input.rate ?? settings.usd_rate);
     const lines = this.priceLines(input, products);
     const totals =
@@ -526,13 +537,16 @@ export class WarehouseDocumentsService {
   ) {
     await c.query(
       `INSERT INTO stock_document_lines (document_id, line_no, product_id, quantity, unit_label, unit_factor,
-          price, discount, amount, lot_id, lot_no, expiry_date, source_line_id, note)
+          price, discount, amount, lot_id, lot_no, expiry_date, source_line_id, note, location_id, marking_codes)
        SELECT $1, t.n, t.product_id, t.quantity, t.unit_label, t.unit_factor, t.price, t.discount, t.amount,
-              t.lot_id, t.lot_no, t.expiry_date, t.source_line_id, t.note
+              t.lot_id, t.lot_no, t.expiry_date, t.source_line_id, t.note, t.location_id,
+              CASE WHEN t.mc IS NULL THEN NULL
+                   ELSE ARRAY(SELECT jsonb_array_elements_text(t.mc::jsonb)) END
          FROM unnest($2::int[], $3::uuid[], $4::numeric[], $5::text[], $6::numeric[], $7::numeric[],
-                     $8::numeric[], $9::numeric[], $10::uuid[], $11::text[], $12::date[], $13::uuid[], $14::text[])
+                     $8::numeric[], $9::numeric[], $10::uuid[], $11::text[], $12::date[], $13::uuid[], $14::text[],
+                     $15::uuid[], $16::text[])
               AS t(n, product_id, quantity, unit_label, unit_factor, price, discount, amount, lot_id, lot_no,
-                   expiry_date, source_line_id, note)`,
+                   expiry_date, source_line_id, note, location_id, mc)`,
       [
         docId,
         lines.map((_, i) => i + 1),
@@ -548,8 +562,222 @@ export class WarehouseDocumentsService {
         lines.map((l) => l.expiry_date ?? null),
         lines.map((l) => l.source_line_id ?? null),
         lines.map((l) => l.note ?? null),
+        lines.map((l) => l.location_id ?? null),
+        lines.map((l) => (l.marking_codes?.length ? JSON.stringify(l.marking_codes) : null)),
       ],
     );
+  }
+
+  /**
+   * Qator qo'shimchalari: joy (polka) hujjat omboriga tegishli bo'lsin; markirovka
+   * kodlari — o'qiladigan, hujjat ichida takrorlanmagan, miqdordan ko'p emas va
+   * shu mahsulotning GTIN'i (yoki qadoq shtrix-kodi) bilan mos.
+   */
+  private async checkLineExtras(
+    c: PoolClient,
+    input: DocumentInputT,
+    products: Map<string, Product>,
+  ) {
+    const locIds = [...new Set(input.lines.map((l) => l.location_id).filter(Boolean))] as string[];
+    if (locIds.length) {
+      const r = await c.query<{ id: string }>(
+        'SELECT id FROM warehouse_locations WHERE id = ANY($1::uuid[]) AND warehouse_id = $2',
+        [locIds, input.warehouse_id],
+      );
+      if (r.rowCount !== locIds.length)
+        throw new BadRequestException({
+          error: 'LOCATION_MISMATCH',
+          message: 'Tanlangan joy (polka) bu omborga tegishli emas',
+        });
+    }
+    const seen = new Set<string>();
+    for (const [i, l] of input.lines.entries()) {
+      const codes = l.marking_codes ?? [];
+      if (!codes.length) continue;
+      const p = products.get(l.product_id)!;
+      if (codes.length > l.quantity + 1e-9)
+        throw new BadRequestException({
+          error: 'MARKING_TOO_MANY',
+          message: `${p.name}: markirovka kodlari (${codes.length}) miqdordan (${l.quantity}) ko‘p`,
+        });
+      const own = new Set(
+        [p.barcode, ...(p.unit_barcodes ?? [])]
+          .filter(Boolean)
+          .flatMap((b) => barcodeLookupKeys(String(b))),
+      );
+      for (const raw of codes) {
+        const mk = markingKey(raw);
+        if (!mk)
+          throw new BadRequestException({
+            error: 'MARKING_INVALID',
+            message: `${p.name}: markirovka kodi o‘qilmadi (${raw.slice(0, 24)}…)`,
+            details: { line: i + 1 },
+          });
+        if (seen.has(mk.code))
+          throw new BadRequestException({
+            error: 'MARKING_DUPLICATE',
+            message: `${p.name}: bitta kod ikki marta skanerlangan (seriya ${mk.serial ?? mk.code.slice(-8)})`,
+          });
+        seen.add(mk.code);
+        if (mk.gtin && own.size && !own.has(mk.gtin) && !own.has(mk.gtin.replace(/^0/, '')))
+          throw new BadRequestException({
+            error: 'MARKING_WRONG_PRODUCT',
+            message: `Kod boshqa mahsulotniki: ${p.name} ga to‘g‘ri kelmaydi (GTIN ${mk.gtin})`,
+          });
+      }
+    }
+  }
+
+  /** Kirim/inventarizatsiya/qabul: mahsulot shu omborda qaysi joyda turgani yangilanadi. */
+  private async applyPlacement(c: PoolClient, a: Actor, docId: string, warehouseId: string) {
+    await c.query(
+      `INSERT INTO product_locations (warehouse_id, product_id, location_id, updated_by)
+       SELECT DISTINCT ON (l.product_id) $2::uuid, l.product_id, l.location_id, $3::uuid
+         FROM stock_document_lines l
+        WHERE l.document_id = $1 AND l.location_id IS NOT NULL
+        ORDER BY l.product_id, l.line_no DESC
+       ON CONFLICT (warehouse_id, product_id) DO UPDATE
+         SET location_id = EXCLUDED.location_id, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+      [docId, warehouseId, a.userId],
+    );
+  }
+
+  /**
+   * Markirovka ro'yxati: kirim — kodlar omborga (takror bo'lsa rad), sotuv/chiqim —
+   * yopiladi (allaqachon sotilgani rad), ko'chirish — ombori almashadi, vozvrat —
+   * qayta omborga. Ro'yxatda yo'q kod sotilsa — iz qolishi uchun sotildi bo'lib yoziladi.
+   */
+  private async applyMarking(
+    c: PoolClient,
+    doc: Doc,
+    lines: LineRow[],
+    products: Map<string, Product>,
+    receivedTo: string | null,
+  ) {
+    const withCodes = lines.filter((l) => l.marking_codes?.length);
+    if (!withCodes.length) return;
+    const parse = (l: LineRow) =>
+      (l.marking_codes ?? []).map((raw) => markingKey(raw)).filter(Boolean) as MarkingCode[];
+    if (doc.doc_type === 'receipt' || doc.doc_type === 'opening' || doc.doc_type === 'return_in') {
+      for (const l of withCodes) {
+        const list = parse(l);
+        const r = await c.query<{ code: string }>(
+          `INSERT INTO marking_codes (code, raw, product_id, gtin, serial, lot_no, expiry_date, status,
+                                      warehouse_id, receipt_line_id)
+           SELECT t.code, t.raw, $1, t.gtin, t.serial, t.lot, t.exp, 'in_stock', $2, $3
+             FROM unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::date[])
+                  AS t(code, raw, gtin, serial, lot, exp)
+           ON CONFLICT (code) DO UPDATE
+             SET status = 'in_stock', warehouse_id = EXCLUDED.warehouse_id, out_line_id = NULL,
+                 receipt_line_id = CASE WHEN $10 THEN marking_codes.receipt_line_id ELSE EXCLUDED.receipt_line_id END,
+                 updated_at = now()
+            WHERE marking_codes.status <> 'in_stock'
+           RETURNING code`,
+          [
+            l.product_id,
+            doc.warehouse_id,
+            l.id,
+            list.map((x) => x.code),
+            list.map((x) => x.raw),
+            list.map((x) => x.gtin),
+            list.map((x) => x.serial),
+            list.map((x) => x.lot_no ?? l.lot_no),
+            list.map((x) => x.expiry ?? l.expiry_date),
+            doc.doc_type === 'return_in',
+          ],
+        );
+        if ((r.rowCount ?? 0) < list.length) {
+          const ok = new Set(r.rows.map((x) => x.code));
+          const dup = list.filter((x) => !ok.has(x.code));
+          throw new ConflictException({
+            error: 'MARKING_IN_STOCK',
+            message: `${products.get(l.product_id)?.name ?? ''}: ${dup.length} ta kod allaqachon omborda (seriya ${dup[0]!.serial ?? dup[0]!.code.slice(-8)})`,
+          });
+        }
+      }
+      return;
+    }
+    if (doc.doc_type === 'transfer') {
+      if (!receivedTo) return;
+      for (const l of withCodes) {
+        await c.query(
+          `UPDATE marking_codes SET warehouse_id = $2, updated_at = now()
+            WHERE code = ANY($1::text[]) AND status = 'in_stock'`,
+          [parse(l).map((x) => x.code), receivedTo],
+        );
+      }
+      return;
+    }
+    if (!['sale', 'issue', 'return_out'].includes(doc.doc_type)) return;
+    const status = doc.doc_type === 'sale' ? 'sold' : 'written_off';
+    for (const l of withCodes) {
+      const list = parse(l);
+      const sold = await c.query<{ code: string }>(
+        `SELECT code FROM marking_codes WHERE code = ANY($1::text[]) AND status <> 'in_stock'`,
+        [list.map((x) => x.code)],
+      );
+      if (sold.rowCount) {
+        throw new ConflictException({
+          error: 'MARKING_ALREADY_OUT',
+          message: `${products.get(l.product_id)?.name ?? ''}: kod allaqachon sotilgan/chiqarilgan — boshqa donani skanerlang`,
+        });
+      }
+      await c.query(
+        `INSERT INTO marking_codes (code, raw, product_id, gtin, serial, lot_no, expiry_date, status, warehouse_id,
+                                    out_line_id)
+         SELECT t.code, t.raw, $1, t.gtin, t.serial, t.lot, t.exp, $2, $3, $4
+           FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::date[])
+                AS t(code, raw, gtin, serial, lot, exp)
+         ON CONFLICT (code) DO UPDATE SET status = EXCLUDED.status, out_line_id = EXCLUDED.out_line_id,
+                                          updated_at = now()`,
+        [
+          l.product_id,
+          status,
+          doc.warehouse_id,
+          l.id,
+          list.map((x) => x.code),
+          list.map((x) => x.raw),
+          list.map((x) => x.gtin),
+          list.map((x) => x.serial),
+          list.map((x) => x.lot_no),
+          list.map((x) => x.expiry),
+        ],
+      );
+    }
+  }
+
+  /** Storno: markirovka holati hujjatdan oldingiga qaytadi. */
+  private async revertMarking(c: PoolClient, doc: Doc) {
+    const lines = await this.loadLines(c, doc.id);
+    const codes = lines.flatMap((l) =>
+      (l.marking_codes ?? []).map((raw) => markingKey(raw)?.code).filter(Boolean),
+    ) as string[];
+    if (!codes.length) return;
+    if (doc.doc_type === 'receipt' || doc.doc_type === 'opening') {
+      await c.query(
+        `DELETE FROM marking_codes WHERE status = 'in_stock'
+            AND receipt_line_id IN (SELECT id FROM stock_document_lines WHERE document_id = $1)`,
+        [doc.id],
+      );
+    } else if (['sale', 'issue', 'return_out'].includes(doc.doc_type)) {
+      await c.query(
+        `UPDATE marking_codes SET status = 'in_stock', out_line_id = NULL, updated_at = now()
+          WHERE out_line_id IN (SELECT id FROM stock_document_lines WHERE document_id = $1)`,
+        [doc.id],
+      );
+    } else if (doc.doc_type === 'transfer') {
+      await c.query(
+        `UPDATE marking_codes SET warehouse_id = $2, updated_at = now()
+          WHERE status = 'in_stock' AND code = ANY($1::text[])`,
+        [codes, doc.warehouse_id],
+      );
+    } else if (doc.doc_type === 'return_in') {
+      await c.query(
+        `UPDATE marking_codes SET status = 'sold', updated_at = now()
+          WHERE status = 'in_stock' AND code = ANY($1::text[])`,
+        [codes],
+      );
+    }
   }
 
   async update(a: Actor, id: string, body: unknown) {
@@ -581,6 +809,7 @@ export class WarehouseDocumentsService {
         c,
         input.lines.map((l) => l.product_id),
       );
+      await this.checkLineExtras(c, input, products);
       const rate = input.currency === 'UZS' ? 1 : (input.rate ?? settings.usd_rate);
       const lines = this.priceLines(input, products);
       const totals =
@@ -670,8 +899,11 @@ export class WarehouseDocumentsService {
 
   private async loadProducts(c: PoolClient, ids: string[]): Promise<Map<string, Product>> {
     const r = await c.query<Product>(
-      `SELECT id, name, sku, track_lots, last_cost, purchase_price, sale_price, wholesale_price, is_active
-         FROM products WHERE id = ANY($1::uuid[])`,
+      `SELECT p.id, p.name, p.sku, p.track_lots, p.last_cost, p.purchase_price, p.sale_price, p.wholesale_price,
+              p.is_active, p.barcode, p.marking_required,
+              (SELECT array_agg(u.barcode) FROM product_units u WHERE u.product_id = p.id AND u.barcode IS NOT NULL)
+                AS unit_barcodes
+         FROM products p WHERE p.id = ANY($1::uuid[])`,
       [[...new Set(ids)]],
     );
     return new Map(r.rows.map((p) => [p.id, p]));
@@ -680,7 +912,8 @@ export class WarehouseDocumentsService {
   private async loadLines(c: PoolClient, docId: string): Promise<LineRow[]> {
     const r = await c.query<LineRow>(
       `SELECT id, line_no, product_id, quantity, price, discount, amount, lot_id, lot_no,
-              to_char(expiry_date, 'YYYY-MM-DD') AS expiry_date, source_line_id, unit_label
+              to_char(expiry_date, 'YYYY-MM-DD') AS expiry_date, source_line_id, unit_label,
+              location_id, marking_codes
          FROM stock_document_lines WHERE document_id = $1 ORDER BY line_no`,
       [docId],
     );
@@ -1021,6 +1254,26 @@ export class WarehouseDocumentsService {
     if (doc.doc_type === 'transfer') {
       if (opts.receiveNow === false) status = 'in_transit';
       else await this.receiveRows(c, a, doc, today);
+    }
+    // Joy (polka): kirim/inventarizatsiyada mahsulot qayerda turgani yoziladi.
+    if (['receipt', 'opening', 'count'].includes(doc.doc_type)) {
+      await this.applyPlacement(c, a, doc.id, doc.warehouse_id);
+    }
+    // Markirovka: kirimda kodlar omborga, sotuv/chiqimda yopiladi.
+    await this.applyMarking(
+      c,
+      doc,
+      lines,
+      products,
+      doc.doc_type === 'transfer' && status === 'posted' ? doc.to_warehouse_id : null,
+    );
+    if (doc.doc_type === 'receipt') {
+      for (const l of lines) {
+        const p = products.get(l.product_id);
+        const n = l.marking_codes?.length ?? 0;
+        if (p?.marking_required && n < num(l.quantity))
+          warnings.push(`${p.name}: markirovka ${n}/${num(l.quantity)} ta skanerlangan`);
+      }
     }
 
     const costTotal = m2(
@@ -1495,6 +1748,7 @@ export class WarehouseDocumentsService {
         [id],
       );
       for (const p of pays.rows) await reversePaymentInTx(c, a, p.id, `Storno ${doc.number}`, null);
+      await this.revertMarking(c, doc);
     }
 
     await c.query(

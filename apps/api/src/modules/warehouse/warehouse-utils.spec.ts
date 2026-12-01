@@ -4,6 +4,9 @@ import {
   isWarehouseBaseHost,
   quotePostgresIdentifier,
   skladCorsOrigin,
+  expandLocationRange,
+  markingKey,
+  warehouseCodeFromName,
   warehouseDatabaseNames,
   warehouseHostname,
 } from './warehouse-utils';
@@ -107,5 +110,38 @@ describe('provisioning queue policy', () => {
     expect(msg).not.toContain('abc');
     expect(msg).not.toContain('hunter2');
     expect(msg).toContain('[redacted]');
+  });
+});
+
+describe('Sklad 2.2 yordamchilari', () => {
+  const GS = '\u001d';
+  it('markingKey: DataMatrix → GTIN+seriya kaliti (GS bilan ham, GS siz ham)', () => {
+    const crypto = `91EE10${GS}92${'A'.repeat(44)}`;
+    const withGs = `010478008747003821SERIAL0000001${GS}${crypto}`;
+    const k = markingKey(withGs)!;
+    expect(k.code).toBe('010478008747003821SERIAL0000001');
+    expect(k.gtin).toBe('04780087470038');
+    expect(k.serial).toBe('SERIAL0000001');
+    // GS'siz kelgan o'sha kod — bir xil kalit (kripto qismi kalitga kirmaydi)
+    const noGs = `010478008747003821SERIAL000000191EE1092${'A'.repeat(44)}`;
+    expect(markingKey(noGs)!.code).toBe('010478008747003821SERIAL0000001');
+    // oddiy EAN — markirovka emas
+    expect(markingKey('4780087470038')).toBeNull();
+    expect(markingKey('123')).toBeNull();
+  });
+
+  it('warehouseCodeFromName: lotin/kirill, belgilar', () => {
+    expect(warehouseCodeFromName('Asosiy ombor')).toBe('ASOSIY-OMBOR');
+    expect(warehouseCodeFromName("Do'kon №2")).toBe('DOKON-2');
+    expect(warehouseCodeFromName('Склад Чиланзар')).toBe('SKLAD-CHILANZAR');
+    expect(warehouseCodeFromName('   ')).toBe('OMBOR');
+  });
+
+  it('expandLocationRange: A1-A3, nol bilan, diapazonsiz', () => {
+    expect(expandLocationRange('A1-A3')).toEqual(['A1', 'A2', 'A3']);
+    expect(expandLocationRange('b01-b03')).toEqual(['B01', 'B02', 'B03']);
+    expect(expandLocationRange('C-1 – 2')).toEqual(['C-1', 'C-2']);
+    expect(expandLocationRange('Muzlatkich')).toEqual(['MUZLATKICH']);
+    expect(expandLocationRange('A1-A900')).toEqual([]);
   });
 });

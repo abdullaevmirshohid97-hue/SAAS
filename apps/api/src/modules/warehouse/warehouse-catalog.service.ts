@@ -14,7 +14,11 @@ import { auditEvent, nextSequence, num, parseInput, WarehouseTenantDb } from './
 import { WarehouseDocumentsService } from './warehouse-documents.service';
 import {
   CategoryInput,
+  LocationBulkInput,
+  LocationInput,
+  LocationPatch,
   ProductImportInput,
+  ProductLocationInput,
   ProductInput,
   ProductPatch,
   UNITS,
@@ -23,6 +27,7 @@ import {
 } from './warehouse-inputs';
 import { listMedia, PRODUCT_IMAGE_COLS, PRODUCT_IMAGE_JOIN, withImage } from './warehouse-media';
 import { nameSimilarity, normalizeName } from './warehouse-posting';
+import { markingKey, warehouseCodeFromName } from './warehouse-utils';
 
 // =============================================================================
 // Katalog (Oracle: Item Master) va omborlar.
@@ -155,14 +160,21 @@ export class WarehouseCatalogService {
        )
        SELECT p.id, p.sku, p.barcode, p.name, p.brand, p.base_unit, p.category_id, c.name AS category_name,
               p.purchase_price, p.last_cost, p.sale_price, p.wholesale_price, p.markup_pct, p.vat_rate,
-              p.mxik_code, p.min_qty, p.max_qty, p.track_lots, p.is_active,
+              p.mxik_code, p.min_qty, p.max_qty, p.track_lots, p.marking_required, p.is_active,
               COALESCE(s.qty, 0) AS stock, COALESCE(s.reserved, 0) AS reserved,
               COALESCE(s.qty, 0) - COALESCE(s.reserved, 0) AS available,
               CASE WHEN COALESCE(s.qty, 0) > 0 THEN round(s.value / s.qty, 2) ELSE p.last_cost END AS avg_cost,
               round(COALESCE(s.value, 0), 2) AS stock_value,
-              (SELECT json_agg(json_build_object('id', u.id, 'name', u.name, 'factor', u.factor, 'barcode', u.barcode)
-                      ORDER BY u.factor)
+              (SELECT json_agg(json_build_object('id', u.id, 'name', u.name, 'factor', u.factor, 'barcode', u.barcode,
+                                                 'sale_price', u.sale_price) ORDER BY u.factor)
                  FROM product_units u WHERE u.product_id = p.id) AS units,
+              ${
+                f.warehouse_id
+                  ? `(SELECT jsonb_build_object('id', l.id, 'code', l.code) FROM product_locations pl
+                   JOIN warehouse_locations l ON l.id = pl.location_id
+                  WHERE pl.product_id = p.id AND pl.warehouse_id = ${$(f.warehouse_id)}) AS location,`
+                  : ''
+              }
               ${PRODUCT_IMAGE_COLS},
               count(*) OVER()::int AS total_count
          FROM base p
@@ -194,7 +206,21 @@ export class WarehouseCatalogService {
       if (!r.rows[0]) throw new NotFoundException('Mahsulot topilmadi');
       const images = await listMedia(pool, a.tenantId, 'product', id, r.rows[0].image_id ?? null);
       const units = await pool.query(
-        'SELECT id, name, factor, barcode FROM product_units WHERE product_id = $1 ORDER BY factor',
+        'SELECT id, name, factor, barcode, sale_price FROM product_units WHERE product_id = $1 ORDER BY factor',
+        [id],
+      );
+      const locations = await pool.query(
+        `SELECT pl.warehouse_id, w.name AS warehouse_name, l.id AS location_id, l.code AS location_code
+           FROM product_locations pl JOIN warehouse_locations l ON l.id = pl.location_id
+           JOIN warehouses w ON w.id = pl.warehouse_id
+          WHERE pl.product_id = $1 AND ($2::uuid[] IS NULL OR pl.warehouse_id = ANY($2::uuid[]))
+          ORDER BY w.name`,
+        [id, a.warehouseIds],
+      );
+      const marking = await pool.query<{ in_stock: string; sold: string }>(
+        `SELECT count(*) FILTER (WHERE status = 'in_stock') AS in_stock,
+                count(*) FILTER (WHERE status = 'sold') AS sold
+           FROM marking_codes WHERE product_id = $1`,
         [id],
       );
       const stock = await pool.query(
@@ -233,6 +259,11 @@ export class WarehouseCatalogService {
         hideCost(a, {
           ...r.rows[0],
           units: units.rows,
+          locations: locations.rows,
+          marking: {
+            in_stock: num(marking.rows[0]?.in_stock),
+            sold: num(marking.rows[0]?.sold),
+          },
           stock: stock.rows.map((x) => hideCost(a, x)),
           lots: lots.rows,
           receipts: hasPerm(a, 'stock.value') ? receipts.rows : [],
@@ -266,7 +297,14 @@ export class WarehouseCatalogService {
          SELECT p.id, NULL, NULL, 1, 3 FROM products p WHERE upper(p.sku) = upper($2)
        )
        SELECT p.id, p.sku, p.barcode, p.name, p.base_unit, p.sale_price, p.wholesale_price, p.track_lots,
-              p.is_active, p.vat_rate, p.last_cost, h.unit_id, h.unit_name, h.factor,
+              p.marking_required, p.is_active, p.vat_rate, p.last_cost, h.unit_id, h.unit_name, h.factor,
+              (SELECT u.sale_price FROM product_units u WHERE u.id = h.unit_id) AS unit_sale_price,
+              (SELECT json_agg(json_build_object('id', u.id, 'name', u.name, 'factor', u.factor, 'barcode', u.barcode,
+                                                 'sale_price', u.sale_price) ORDER BY u.factor)
+                 FROM product_units u WHERE u.product_id = p.id) AS units,
+              (SELECT jsonb_build_object('id', l.id, 'code', l.code) FROM product_locations pl
+                 JOIN warehouse_locations l ON l.id = pl.location_id
+                WHERE pl.product_id = p.id AND pl.warehouse_id = $3) AS location,
               COALESCE((SELECT sum(o.qty - o.reserved) FROM stock_onhand o WHERE o.product_id = p.id
                          AND ($3::uuid IS NULL OR o.warehouse_id = $3)), 0) AS available,
               (SELECT o.avg_cost FROM stock_onhand o WHERE o.product_id = p.id AND o.warehouse_id = $3) AS avg_cost,
@@ -291,13 +329,36 @@ export class WarehouseCatalogService {
       );
       if (l[0]) lot = { lot_id: l[0].id, lot_no: l[0].lot_no, expiry_date: l[0].expiry_date };
     }
+    // Markirovka kodi (DataMatrix: GTIN + seriya) — omborda bormi, sotilganmi.
+    const mk = markingKey(raw);
+    let marking: { code: string; status: string; warehouse_id: string | null } | null = null;
+    if (mk) {
+      const m = await this.db.query<{ code: string; status: string; warehouse_id: string | null }>(
+        a.tenantId,
+        'SELECT code, status, warehouse_id FROM marking_codes WHERE code = $1',
+        [mk.code],
+      );
+      marking = m[0] ?? { code: mk.code, status: 'new', warehouse_id: null };
+    }
     return {
       product: withImage(a.tenantId, hideCost(a, rows[0])),
       unit: rows[0].unit_id
-        ? { id: rows[0].unit_id, name: rows[0].unit_name, factor: num(rows[0].factor) }
+        ? {
+            id: rows[0].unit_id,
+            name: rows[0].unit_name,
+            factor: num(rows[0].factor),
+            sale_price: rows[0].unit_sale_price == null ? null : num(rows[0].unit_sale_price),
+          }
         : null,
-      scan: { kind: parsed.kind, expiry: parsed.expiry ?? null, batch: parsed.batch ?? null },
+      scan: {
+        kind: parsed.kind,
+        expiry: parsed.expiry ?? null,
+        batch: parsed.batch ?? null,
+        serial: parsed.serial ?? null,
+        gtin: parsed.gtin ?? null,
+      },
       lot,
+      marking,
       matches: rows.length,
     };
   }
@@ -387,8 +448,8 @@ export class WarehouseCatalogService {
       const r = await c.query(
         `INSERT INTO products (sku, barcode, name, description, category_id, brand, base_unit, purchase_price,
             sale_price, wholesale_price, markup_pct, vat_rate, mxik_code, package_code, min_qty, max_qty,
-            lead_time_days, track_lots, default_supplier_id, is_active, note, last_cost)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 0)
+            lead_time_days, track_lots, default_supplier_id, is_active, note, last_cost, marking_required)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 0, $22)
          RETURNING *`,
         [
           sku,
@@ -412,13 +473,14 @@ export class WarehouseCatalogService {
           p.default_supplier_id ?? null,
           p.is_active,
           p.note ?? null,
+          p.marking_required,
         ],
       );
       const id = r.rows[0].id as string;
       for (const u of units) {
         await c.query(
-          'INSERT INTO product_units (product_id, name, factor, barcode) VALUES ($1, $2, $3, $4)',
-          [id, u.name, u.factor, u.barcode],
+          'INSERT INTO product_units (product_id, name, factor, barcode, sale_price) VALUES ($1, $2, $3, $4, $5)',
+          [id, u.name, u.factor, u.barcode, u.sale_price ?? null],
         );
       }
       await auditEvent(c, a.userId, 'product.created', 'products', id, { sku, name: p.name });
@@ -478,8 +540,8 @@ export class WarehouseCatalogService {
         await c.query('DELETE FROM product_units WHERE product_id = $1', [id]);
         for (const u of unitRows) {
           await c.query(
-            'INSERT INTO product_units (product_id, name, factor, barcode) VALUES ($1, $2, $3, $4)',
-            [id, u.name, u.factor, u.barcode],
+            'INSERT INTO product_units (product_id, name, factor, barcode, sale_price) VALUES ($1, $2, $3, $4, $5)',
+            [id, u.name, u.factor, u.barcode, u.sale_price ?? null],
           );
         }
       }
@@ -654,6 +716,7 @@ export class WarehouseCatalogService {
             mxik_code: mxik || null,
             vat_rate: vat,
             track_lots: false,
+            marking_required: false,
             is_active: true,
           });
           productId = row2.id as string;
@@ -777,7 +840,9 @@ export class WarehouseCatalogService {
       `SELECT w.id, w.code, w.name, w.address, w.kind, w.is_active, w.note, w.responsible_user_id,
               u.full_name AS responsible_name,
               COALESCE(s.sku_count, 0) AS sku_count, COALESCE(s.qty, 0) AS qty, COALESCE(s.value, 0) AS stock_value,
-              s.last_movement_at
+              s.last_movement_at,
+              (SELECT count(*)::int FROM warehouse_locations l WHERE l.warehouse_id = w.id AND l.is_active)
+                AS location_count
          FROM warehouses w
          LEFT JOIN warehouse_users u ON u.user_id = w.responsible_user_id
          LEFT JOIN (SELECT warehouse_id, count(*) FILTER (WHERE qty > 0)::int AS sku_count, sum(qty) AS qty,
@@ -794,12 +859,24 @@ export class WarehouseCatalogService {
     requirePerm(a, 'warehouses.manage');
     const w = parseInput(WarehouseInput, body);
     return this.db.tx(a.tenantId, async (c) => {
+      // Kod berilmasa — nomdan (ASOSIY-OMBOR); band bo'lsa -2, -3 …
+      let code = w.code?.trim().toUpperCase() || '';
+      if (!code) {
+        const baseCode = warehouseCodeFromName(w.name);
+        const taken = await c.query<{ code: string }>(
+          "SELECT code FROM warehouses WHERE code = $1 OR code LIKE $1 || '-%'",
+          [baseCode],
+        );
+        const used = new Set(taken.rows.map((x) => x.code));
+        code = baseCode;
+        for (let i = 2; used.has(code); i++) code = `${baseCode}-${i}`;
+      }
       try {
         const r = await c.query(
           `INSERT INTO warehouses (code, name, address, kind, responsible_user_id, note, is_active)
            VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
           [
-            w.code.toUpperCase(),
+            code,
             w.name,
             w.address ?? null,
             w.kind,
@@ -851,6 +928,118 @@ export class WarehouseCatalogService {
           throw new ConflictException('Bu kodli ombor allaqachon bor');
         throw e;
       }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Joylar (polka / yacheyka) va mahsulot joylashuvi
+  // ---------------------------------------------------------------------------
+  async listLocations(a: Actor, warehouseId: string) {
+    assertWarehouse(a, warehouseId);
+    return this.db.query(
+      a.tenantId,
+      `SELECT l.id, l.warehouse_id, l.code, l.name, l.sort_order, l.is_active,
+              (SELECT count(*)::int FROM product_locations pl WHERE pl.location_id = l.id) AS product_count
+         FROM warehouse_locations l
+        WHERE l.warehouse_id = $1
+        ORDER BY l.is_active DESC, l.sort_order, length(l.code), l.code`,
+      [warehouseId],
+    );
+  }
+
+  /** Bitta joy ({code}) yoki bir yo'la ko'p ({codes: [A1…A12]}); bor kodlar o'tkazib yuboriladi. */
+  async createLocations(a: Actor, warehouseId: string, body: unknown) {
+    requirePerm(a, 'warehouses.manage');
+    assertWarehouse(a, warehouseId);
+    const many =
+      body && typeof body === 'object' && Array.isArray((body as { codes?: unknown }).codes)
+        ? parseInput(LocationBulkInput, body).codes.map((code) => ({ code, name: null }))
+        : [parseInput(LocationInput, body)].map((l) => ({ code: l.code, name: l.name ?? null }));
+    return this.db.tx(a.tenantId, async (c) => {
+      const wh = await c.query('SELECT 1 FROM warehouses WHERE id = $1', [warehouseId]);
+      if (!wh.rowCount) throw new NotFoundException('Ombor topilmadi');
+      const max = await c.query<{ m: number | null }>(
+        'SELECT max(sort_order) AS m FROM warehouse_locations WHERE warehouse_id = $1',
+        [warehouseId],
+      );
+      let sort = Number(max.rows[0]?.m ?? 0);
+      const created: unknown[] = [];
+      for (const l of many) {
+        const code = l.code.trim().toUpperCase();
+        const r = await c.query(
+          `INSERT INTO warehouse_locations (warehouse_id, code, name, sort_order)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (warehouse_id, lower(code)) DO NOTHING RETURNING *`,
+          [warehouseId, code, l.name, (sort += 10)],
+        );
+        if (r.rows[0]) created.push(r.rows[0]);
+      }
+      await auditEvent(c, a.userId, 'location.created', 'warehouses', warehouseId, {
+        count: created.length,
+      });
+      return { created: created.length, items: created };
+    });
+  }
+
+  async updateLocation(a: Actor, id: string, body: unknown) {
+    requirePerm(a, 'warehouses.manage');
+    const l = parseInput(LocationPatch, body);
+    const keys = Object.keys(l) as Array<keyof typeof l>;
+    if (!keys.length) throw new BadRequestException("O'zgartirish yo'q");
+    if (l.code) l.code = l.code.trim().toUpperCase();
+    return this.db.tx(a.tenantId, async (c) => {
+      const cur = await c.query<{ warehouse_id: string }>(
+        'SELECT warehouse_id FROM warehouse_locations WHERE id = $1 FOR UPDATE',
+        [id],
+      );
+      if (!cur.rows[0]) throw new NotFoundException('Joy topilmadi');
+      assertWarehouse(a, cur.rows[0].warehouse_id);
+      const sets = keys.map((k, i) => `${String(k)} = $${i + 2}`).join(', ');
+      try {
+        const r = await c.query(
+          `UPDATE warehouse_locations SET ${sets}, updated_at = now() WHERE id = $1 RETURNING *`,
+          [id, ...keys.map((k) => l[k] ?? null)],
+        );
+        return r.rows[0];
+      } catch (e) {
+        if ((e as { code?: string }).code === '23505')
+          throw new ConflictException('Bu omborda shu kodli joy allaqachon bor');
+        throw e;
+      }
+    });
+  }
+
+  /** Mahsulotni omborning joyiga qo'yish (null — joydan olib tashlash). */
+  async setProductLocation(a: Actor, productId: string, body: unknown) {
+    const { warehouse_id, location_id } = parseInput(ProductLocationInput, body);
+    if (!hasPerm(a, 'products.manage') && !hasPerm(a, 'docs.receipt'))
+      requirePerm(a, 'products.manage');
+    assertWarehouse(a, warehouse_id);
+    return this.db.tx(a.tenantId, async (c) => {
+      if (!location_id) {
+        await c.query('DELETE FROM product_locations WHERE warehouse_id = $1 AND product_id = $2', [
+          warehouse_id,
+          productId,
+        ]);
+        return { ok: true, location: null };
+      }
+      const l = await c.query<{ id: string; code: string }>(
+        'SELECT id, code FROM warehouse_locations WHERE id = $1 AND warehouse_id = $2',
+        [location_id, warehouse_id],
+      );
+      if (!l.rows[0])
+        throw new BadRequestException({
+          error: 'LOCATION_MISMATCH',
+          message: 'Bu joy tanlangan omborga tegishli emas',
+        });
+      await c.query(
+        `INSERT INTO product_locations (warehouse_id, product_id, location_id, updated_by)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (warehouse_id, product_id) DO UPDATE
+           SET location_id = EXCLUDED.location_id, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [warehouse_id, productId, location_id, a.userId],
+      );
+      return { ok: true, location: l.rows[0] };
     });
   }
 }

@@ -70,7 +70,16 @@ export class WarehouseMoneyService {
       })
       .parse(query);
     const t = PARTY_TABLE[type];
-    const extra = type === 'customer' ? ', x.credit_limit, x.price_type' : '';
+    const extra =
+      type === 'customer'
+        ? ', x.credit_limit, x.price_type'
+        : `, x.legal_name, x.contact_person, x.phone2, x.bank_name, x.bank_account, x.mfo, x.vat_code,
+           x.contract_no, to_char(x.contract_date, 'YYYY-MM-DD') AS contract_date,
+           to_char(x.contract_until, 'YYYY-MM-DD') AS contract_until,
+           (SELECT count(*)::int FROM media md WHERE md.owner_type = 'supplier' AND md.owner_id = x.id
+               AND md.deleted_at IS NULL) AS file_count,
+           (SELECT max(d.doc_date) FROM stock_documents d WHERE d.supplier_id = x.id AND d.doc_type = 'receipt'
+               AND d.status = 'posted') AS last_receipt_on`;
     const rows = await this.db.query(
       a.tenantId,
       `SELECT x.id, x.code, x.name, x.tax_id, x.phone, x.email, x.address, x.note, x.is_active,
@@ -963,6 +972,7 @@ export class WarehouseMoneyService {
             unit_label: l.unit_label ?? null,
             unit_factor: l.unit_factor,
             lot_id: l.lot_id ?? null,
+            marking_codes: l.marking_codes ?? null,
           })),
         },
         {

@@ -30,22 +30,31 @@ import { DOC_PERMISSION } from './warehouse-rbac';
 // =============================================================================
 
 export type ImageExt = 'jpg' | 'png' | 'webp';
-export const MEDIA_MIME: Record<ImageExt, string> = {
+/** Fayl turlari: suratlar + PDF (yetkazib beruvchi shartnomasi). */
+export type MediaExt = ImageExt | 'pdf';
+export const MEDIA_MIME: Record<MediaExt, string> = {
   jpg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
+  pdf: 'application/pdf',
 };
-const isExt = (v: unknown): v is ImageExt => v === 'jpg' || v === 'png' || v === 'webp';
+const isExt = (v: unknown): v is MediaExt =>
+  v === 'jpg' || v === 'png' || v === 'webp' || v === 'pdf';
+const isImageExt = (v: unknown): v is ImageExt => v === 'jpg' || v === 'png' || v === 'webp';
+export type MediaOwner = 'product' | 'document' | 'supplier';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA_RE = /^[0-9a-f]{64}$/;
-export const MEDIA_FILE_RE = /^([0-9a-f]{64})\.(jpg|png|webp)$/;
+export const MEDIA_FILE_RE = /^([0-9a-f]{64})\.(jpg|png|webp|pdf)$/;
 
 // JSON tana chegarasi 5 MB (sklad-main.ts): 3 MB surat (base64 ≈4 MB) + kichik nusxa sig'adi.
 export const MAX_MAIN_BYTES = 3 * 1024 * 1024;
 export const MAX_THUMB_BYTES = 400 * 1024;
 export const MAX_PRODUCT_IMAGES = 8;
 export const MAX_DOC_ATTACHMENTS = 12;
+export const MAX_SUPPLIER_FILES = 20;
+/** PDF (JSON tana 5 MB: base64 ≈ 4/3 hajm). */
+export const MAX_PDF_BYTES = 3.5 * 1024 * 1024;
 const MAX_SIDE = 12_000;
 
 // --- Fayl turi va o'lchami (magic bytes) ----------------------------------------------
@@ -121,7 +130,7 @@ export function imageInfo(
 
 export type DecodedImage = {
   buf: Buffer;
-  ext: ImageExt;
+  ext: MediaExt;
   width: number | null;
   height: number | null;
 };
@@ -142,6 +151,29 @@ export function decodeImage(raw: string, maxBytes: number, label: string): Decod
   }
   const info = imageInfo(buf);
   if (!info) throw bad(`${label}: faqat JPEG, PNG yoki WebP surat yuklash mumkin`);
+  return checkSide(buf, info, label);
+}
+
+/** Surat yoki PDF (shartnoma): PDF mazmuni "%PDF-" bilan boshlanadi. */
+export function decodeImageOrPdf(raw: string, label: string): DecodedImage {
+  const comma = raw.startsWith('data:') ? raw.indexOf(',') : -1;
+  const buf = Buffer.from(comma >= 0 ? raw.slice(comma + 1) : raw, 'base64');
+  if (buf.length >= 5 && buf.toString('latin1', 0, 5) === '%PDF-') {
+    if (buf.length > MAX_PDF_BYTES)
+      throw bad(
+        `${label} juda katta (${(buf.length / 1024 / 1024).toFixed(1)} MB) — PDF ko‘pi bilan 3.5 MB`,
+        'IMAGE_TOO_LARGE',
+      );
+    return { buf, ext: 'pdf', width: null, height: null };
+  }
+  return decodeImage(raw, MAX_MAIN_BYTES, label);
+}
+
+function checkSide(
+  buf: Buffer,
+  info: { ext: ImageExt; width: number | null; height: number | null },
+  label: string,
+): DecodedImage {
   if ((info.width ?? 0) > MAX_SIDE || (info.height ?? 0) > MAX_SIDE) {
     throw bad(`${label}: o‘lcham juda katta (${info.width}×${info.height})`);
   }
@@ -154,7 +186,7 @@ export function mediaRoot(): string {
 }
 
 /** Faqat tekshirilgan qismlardan yo'l (path traversal imkonsiz). */
-export function blobPath(tenantId: string, sha: string, ext: ImageExt): string {
+export function blobPath(tenantId: string, sha: string, ext: MediaExt): string {
   if (!UUID_RE.test(tenantId) || !SHA_RE.test(sha) || !isExt(ext)) {
     throw new BadRequestException({ error: 'BAD_MEDIA_PATH', message: 'Noto‘g‘ri surat manzili' });
   }
@@ -162,7 +194,7 @@ export function blobPath(tenantId: string, sha: string, ext: ImageExt): string {
 }
 
 /** Saqlaydi (bor bo'lsa — qayta yozmaydi), sha256 qaytaradi. Atomik: vaqtinchalik fayl → rename. */
-export async function putBlob(tenantId: string, buf: Buffer, ext: ImageExt): Promise<string> {
+export async function putBlob(tenantId: string, buf: Buffer, ext: MediaExt): Promise<string> {
   const sha = createHash('sha256').update(buf).digest('hex');
   const file = blobPath(tenantId, sha, ext);
   try {
@@ -208,7 +240,7 @@ function signature(tenantId: string, file: string, e: number): string {
 export function signMediaUrl(
   tenantId: string,
   sha: string,
-  ext: ImageExt,
+  ext: MediaExt,
   nowMs = Date.now(),
 ): string {
   const e = (Math.floor(nowMs / 1000 / WINDOW_S) + 2) * WINDOW_S;
@@ -259,10 +291,10 @@ export function withImage<T extends Record<string, unknown>>(
   const ok =
     typeof image_sha === 'string' &&
     SHA_RE.test(image_sha) &&
-    isExt(image_ext) &&
+    isImageExt(image_ext) &&
     typeof image_thumb_sha === 'string' &&
     SHA_RE.test(image_thumb_sha) &&
-    isExt(image_thumb_ext);
+    isImageExt(image_thumb_ext);
   return {
     ...(rest as Omit<T, ImageCols>),
     image: ok
@@ -279,15 +311,16 @@ export function withImage<T extends Record<string, unknown>>(
 type MediaDbRow = {
   id: string;
   sha256: string;
-  ext: ImageExt;
+  ext: MediaExt;
   bytes: number;
   width: number | null;
   height: number | null;
   thumb_sha256: string;
-  thumb_ext: ImageExt;
+  thumb_ext: MediaExt;
   thumb_bytes: number;
   sort: number;
   note: string | null;
+  file_name: string | null;
   created_by: string | null;
   created_at: string;
 };
@@ -299,6 +332,8 @@ export function mediaView(tenantId: string, m: MediaDbRow, primaryId: string | n
     thumb_sha: m.thumb_sha256,
     url: signMediaUrl(tenantId, m.sha256, m.ext),
     thumb_url: signMediaUrl(tenantId, m.thumb_sha256, m.thumb_ext),
+    ext: m.ext,
+    file_name: m.file_name,
     width: m.width,
     height: m.height,
     bytes: m.bytes,
@@ -315,13 +350,13 @@ export type MediaView = ReturnType<typeof mediaView>;
 export async function listMedia(
   q: Pool | PoolClient,
   tenantId: string,
-  ownerType: 'product' | 'document',
+  ownerType: MediaOwner,
   ownerId: string,
   primaryId: string | null = null,
 ): Promise<MediaView[]> {
   const r = await q.query<MediaDbRow>(
     `SELECT id, sha256, ext, bytes, width, height, thumb_sha256, thumb_ext, thumb_bytes, sort, note,
-            created_by, created_at
+            file_name, created_by, created_at
        FROM media WHERE owner_type = $1 AND owner_id = $2 AND deleted_at IS NULL
       ORDER BY sort, created_at`,
     [ownerType, ownerId],
@@ -337,6 +372,7 @@ type Stored = {
   thumbSha: string;
   note: string | null;
   primary: boolean;
+  fileName: string | null;
 };
 
 type DocHead = {
@@ -350,20 +386,31 @@ export class WarehouseMediaService {
   constructor(private readonly db: WarehouseTenantDb) {}
 
   /** Tekshiradi va diskka yozadi (tranzaksiyadan OLDIN — uzoq I/O qulf ushlamasin). */
-  private async store(a: Actor, body: unknown): Promise<Stored> {
+  private async store(a: Actor, body: unknown, allowPdf = false): Promise<Stored> {
     const x = parseInput(MediaUploadInput, body);
-    const main = decodeImage(x.data, MAX_MAIN_BYTES, 'Surat');
-    const thumb = x.thumb ? decodeImage(x.thumb, MAX_THUMB_BYTES, 'Kichik nusxa') : main;
+    const main = allowPdf
+      ? decodeImageOrPdf(x.data, 'Fayl')
+      : decodeImage(x.data, MAX_MAIN_BYTES, 'Surat');
+    const thumb =
+      x.thumb && main.ext !== 'pdf' ? decodeImage(x.thumb, MAX_THUMB_BYTES, 'Kichik nusxa') : main;
     const sha = await putBlob(a.tenantId, main.buf, main.ext);
     const thumbSha = thumb === main ? sha : await putBlob(a.tenantId, thumb.buf, thumb.ext);
-    return { main, thumb, sha, thumbSha, note: x.note ?? null, primary: x.primary === true };
+    return {
+      main,
+      thumb,
+      sha,
+      thumbSha,
+      note: x.note ?? null,
+      primary: x.primary === true,
+      fileName: x.file_name ?? null,
+    };
   }
 
   /** Egasi qulflangan bo'lishi shart (FOR UPDATE) — son cheklovi va takror tekshiruvi aniq. */
   private async attach(
     c: PoolClient,
     a: Actor,
-    ownerType: 'product' | 'document',
+    ownerType: MediaOwner,
     ownerId: string,
     s: Stored,
     max: number,
@@ -383,8 +430,8 @@ export class WarehouseMediaService {
     }
     const ins = await c.query<{ id: string }>(
       `INSERT INTO media (owner_type, owner_id, sha256, ext, bytes, width, height, thumb_sha256, thumb_ext,
-                          thumb_bytes, sort, note, device_id, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                          thumb_bytes, sort, note, device_id, created_by, file_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
        RETURNING id`,
       [
         ownerType,
@@ -401,6 +448,7 @@ export class WarehouseMediaService {
         s.note,
         a.device?.id ?? null,
         a.userId,
+        s.fileName,
       ],
     );
     return { id: ins.rows[0]!.id, duplicate: false };
@@ -596,6 +644,63 @@ export class WarehouseMediaService {
         sha256: m.rows[0].sha256,
       });
       return { attachments: await listMedia(c, a.tenantId, 'document', docId) };
+    });
+  }
+
+  // --- Yetkazib beruvchi hujjatlari (shartnoma nusxasi: rasm yoki PDF) -----------------
+  async listSupplierFiles(a: Actor, supplierId: string) {
+    requirePerm(a, 'parties.view');
+    return this.db.pool(a.tenantId, (pool) => listMedia(pool, a.tenantId, 'supplier', supplierId));
+  }
+
+  async addSupplierFile(a: Actor, supplierId: string, body: unknown) {
+    requirePerm(a, 'parties.manage');
+    const exists = await this.db.query(a.tenantId, 'SELECT 1 FROM suppliers WHERE id = $1', [
+      supplierId,
+    ]);
+    if (!exists.length) throw new NotFoundException('Yetkazib beruvchi topilmadi');
+    const s = await this.store(a, body, true);
+    return this.db.tx(a.tenantId, async (c) => {
+      const p = await c.query('SELECT 1 FROM suppliers WHERE id = $1 FOR UPDATE', [supplierId]);
+      if (!p.rowCount) throw new NotFoundException('Yetkazib beruvchi topilmadi');
+      const { id, duplicate } = await this.attach(
+        c,
+        a,
+        'supplier',
+        supplierId,
+        s,
+        MAX_SUPPLIER_FILES,
+      );
+      if (!duplicate) {
+        await auditEvent(c, a.userId, 'supplier.file_added', 'suppliers', supplierId, {
+          media_id: id,
+          sha256: s.sha,
+          ext: s.main.ext,
+        });
+      }
+      const files = await listMedia(c, a.tenantId, 'supplier', supplierId);
+      return { media: files.find((m) => m.id === id) ?? null, files, duplicate };
+    });
+  }
+
+  async removeSupplierFile(a: Actor, supplierId: string, mediaId: string) {
+    requirePerm(a, 'parties.manage');
+    return this.db.tx(a.tenantId, async (c) => {
+      const m = await c.query<{ sha256: string }>(
+        `SELECT sha256 FROM media
+          WHERE id = $1 AND owner_type = 'supplier' AND owner_id = $2 AND deleted_at IS NULL`,
+        [mediaId, supplierId],
+      );
+      if (!m.rows[0]) throw new NotFoundException('Fayl topilmadi');
+      await c.query('UPDATE media SET deleted_at = now(), deleted_by = $2 WHERE id = $1', [
+        mediaId,
+        a.userId,
+      ]);
+      await auditEvent(c, a.userId, 'supplier.file_removed', 'suppliers', supplierId, {
+        media_id: mediaId,
+        sha256: m.rows[0].sha256,
+      });
+      return { files: await listMedia(c, a.tenantId, 'supplier', supplierId) };
     });
   }
 }

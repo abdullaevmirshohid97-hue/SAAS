@@ -63,6 +63,8 @@ export class WarehouseReportsService {
         q: z.string().trim().max(100).optional(),
         filter: z.enum(['all', 'low', 'out', 'expiring', 'dead', 'reserved']).default('all'),
         as_of: dateStr.optional(),
+        /** Joy (polka) — inventarizatsiya varag'i: shu polkadagi tovarlar. */
+        location_id: z.string().uuid().optional(),
         limit: z.coerce.number().int().min(1).max(5000).default(1000),
       })
       .parse(query);
@@ -88,6 +90,10 @@ export class WarehouseReportsService {
               o.last_in_at, o.last_out_at, round(COALESCE(s.q, 0) / 30.0, 3) AS daily_avg,
               CASE WHEN COALESCE(s.q, 0) > 0 THEN round((o.qty - o.reserved) / (s.q / 30.0), 1) END AS days_left,
               to_char(e.nearest_expiry, 'YYYY-MM-DD') AS nearest_expiry, COALESCE(e.expired_qty, 0) AS expired_qty,
+              p.track_lots, p.marking_required, loc.id AS location_id, loc.code AS location_code,
+              (SELECT json_agg(json_build_object('id', u.id, 'name', u.name, 'factor', u.factor, 'barcode', u.barcode,
+                                                 'sale_price', u.sale_price) ORDER BY u.factor)
+                 FROM product_units u WHERE u.product_id = p.id) AS units,
               ${PRODUCT_IMAGE_COLS}
          FROM stock_onhand o
          JOIN products p ON p.id = o.product_id
@@ -95,8 +101,11 @@ export class WarehouseReportsService {
          LEFT JOIN product_categories c ON c.id = p.category_id
          LEFT JOIN sales s ON s.warehouse_id = o.warehouse_id AND s.product_id = o.product_id
          LEFT JOIN exp e ON e.warehouse_id = o.warehouse_id AND e.product_id = o.product_id
+         LEFT JOIN product_locations pl ON pl.warehouse_id = o.warehouse_id AND pl.product_id = o.product_id
+         LEFT JOIN warehouse_locations loc ON loc.id = pl.location_id
          ${PRODUCT_IMAGE_JOIN}
         WHERE ($1::uuid[] IS NULL OR o.warehouse_id = ANY($1::uuid[]))
+          AND ($9::uuid IS NULL OR pl.location_id = $9)
           AND ($2::text IS NULL OR p.name ILIKE '%' || $2 || '%' OR p.sku ILIKE $2 || '%' OR p.barcode = $2)
           AND ($3::uuid IS NULL OR p.category_id = $3)
           AND (CASE $4
@@ -117,6 +126,7 @@ export class WarehouseReportsService {
         today,
         settings.expiry_warn_days,
         settings.dead_stock_days,
+        f.location_id ?? null,
       ],
     );
     const totals = rows.reduce<{ qty: number; value: number; lines: number }>(

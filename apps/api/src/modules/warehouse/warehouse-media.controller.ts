@@ -19,7 +19,7 @@ import {
   MEDIA_MIME,
   mediaMaxAge,
   verifyMediaSignature,
-  type ImageExt,
+  type MediaExt,
 } from './warehouse-media';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -52,7 +52,7 @@ export class WarehouseMediaController {
       });
     }
     const sha = m[1]!;
-    const ext = m[2] as ImageExt;
+    const ext = m[2] as MediaExt;
     const etag = `"${sha}"`;
     res.setHeader('Cache-Control', `private, max-age=${mediaMaxAge(e!)}, immutable`);
     res.setHeader('ETag', etag);

@@ -41,6 +41,10 @@ export const DocLineInput = z.object({
   expiry_date: dateStr.optional().nullable(),
   source_line_id: uuid.optional().nullable(),
   note: optText(300),
+  /** Omborning joyi (polka/yacheyka) — kirim/inventarizatsiyada mahsulot shu joyga yoziladi. */
+  location_id: uuid.optional().nullable(),
+  /** Markirovka (DataMatrix) kodlari — har dona uchun bittadan, skanerdan kelgan satr. */
+  marking_codes: z.array(z.string().trim().min(8).max(400)).max(5000).optional().nullable(),
 });
 export type DocLine = z.infer<typeof DocLineInput>;
 
@@ -165,6 +169,7 @@ const productFields = {
   max_qty: qty.optional().nullable(),
   lead_time_days: z.number().int().min(0).max(365).optional().nullable(),
   track_lots: z.boolean(),
+  marking_required: z.boolean(),
   default_supplier_id: uuid.optional().nullable(),
   is_active: z.boolean(),
   note: optText(1000),
@@ -176,13 +181,16 @@ export const ProductInput = z.object({
   purchase_price: money.default(0),
   sale_price: money.default(0),
   track_lots: z.boolean().default(false),
+  marking_required: z.boolean().default(false),
   is_active: z.boolean().default(true),
+  /** Qadoq (ena): 1 quti = factor dona; o'z shtrix-kodi/QR va (ixtiyoriy) narxi. */
   units: z
     .array(
       z.object({
         name: text(20).min(1),
         factor: z.number().positive().max(1e6),
         barcode: optText(64),
+        sale_price: money.optional().nullable(),
       }),
     )
     .max(20)
@@ -235,6 +243,8 @@ export const MediaUploadInput = z.object({
   note: optText(300),
   /** Mahsulot: asosiy surat qilib belgilash (birinchi surat avtomatik asosiy). */
   primary: z.boolean().optional(),
+  /** Asl fayl nomi (PDF shartnoma va h.k. — ro'yxatda ko'rinadi). */
+  file_name: optText(160),
 });
 
 export const CategoryInput = z.object({
@@ -246,7 +256,8 @@ export const CategoryInput = z.object({
 });
 
 export const WarehouseInput = z.object({
-  code: text(32).min(1),
+  /** Berilmasa nomdan yasaladi (ASOSIY, DOKON-2 …). */
+  code: text(32).min(1).optional(),
   name: text(120).min(1),
   address: optText(300),
   kind: z.enum(['main', 'store', 'transit', 'defect']).default('main'),
@@ -267,6 +278,28 @@ export const WarehousePatch = z
   .partial()
   .strict();
 
+/** Ombor joyi (polka/yacheyka). */
+export const LocationInput = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(1)
+    .max(32)
+    .regex(/^[0-9A-Za-zЀ-ӿ ._/-]+$/, 'Joy kodi: harf, raqam, - . / _'),
+  name: optText(120),
+  sort_order: z.number().int().min(0).max(100000).optional(),
+  is_active: z.boolean().optional(),
+});
+export const LocationPatch = LocationInput.partial().strict();
+/** Bir yo'la bir nechta joy: A1…A12 kabi (mijoz yasaydi). */
+export const LocationBulkInput = z.object({
+  codes: z.array(LocationInput.shape.code).min(1).max(500),
+});
+export const ProductLocationInput = z.object({
+  warehouse_id: uuid,
+  location_id: uuid.nullable(),
+});
+
 // --- Kontragentlar ----------------------------------------------------------------------
 const partyFields = {
   code: optText(32),
@@ -285,7 +318,34 @@ export const CustomerInput = z.object({
   credit_limit: money.default(0),
   price_type: z.enum(['retail', 'wholesale']).default('retail'),
 });
-export const SupplierInput = z.object({ ...partyFields, is_active: z.boolean().default(true) });
+/** Yetkazib beruvchi anketasi: rekvizitlar va shartnoma. */
+const supplierFields = {
+  legal_name: optText(200),
+  contact_person: optText(120),
+  phone2: optText(40),
+  bank_name: optText(120),
+  bank_account: z
+    .string()
+    .trim()
+    .regex(/^\d{0,24}$/, 'Hisob raqami — 20 ta raqam')
+    .optional()
+    .nullable(),
+  mfo: z
+    .string()
+    .trim()
+    .regex(/^\d{0,9}$/, 'MFO — 5 ta raqam')
+    .optional()
+    .nullable(),
+  vat_code: optText(20),
+  contract_no: optText(60),
+  contract_date: dateStr.optional().nullable(),
+  contract_until: dateStr.optional().nullable(),
+};
+export const SupplierInput = z.object({
+  ...partyFields,
+  ...supplierFields,
+  is_active: z.boolean().default(true),
+});
 export const CustomerPatch = z
   .object({
     ...partyFields,
@@ -294,7 +354,10 @@ export const CustomerPatch = z
   })
   .partial()
   .strict();
-export const SupplierPatch = z.object(partyFields).partial().strict();
+export const SupplierPatch = z
+  .object({ ...partyFields, ...supplierFields })
+  .partial()
+  .strict();
 
 // --- Pul ------------------------------------------------------------------------------------
 export const PaymentInput = z
@@ -358,6 +421,8 @@ export const CheckoutInput = z.object({
         unit_label: optText(20),
         unit_factor: z.number().positive().max(1e6).optional(),
         lot_id: uuid.optional().nullable(),
+        /** Markirovkali tovar: sotilgan donalarning DataMatrix kodlari. */
+        marking_codes: z.array(z.string().trim().min(8).max(400)).max(1000).optional().nullable(),
       }),
     )
     .min(1, 'Savat bo‘sh')
