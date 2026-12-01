@@ -19,6 +19,7 @@ import {
   Pill,
   X,
   Bell,
+  ChevronDown,
 } from 'lucide-react';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -113,7 +114,6 @@ import {
   EmptyState,
   Input,
   Kbd,
-  PageHeader,
   Section,
   cn,
 } from '@clary/ui-web';
@@ -344,9 +344,12 @@ export function ReceptionPage() {
     return (
       <div className="space-y-3">
         {/* Statsionar: qabul (F1, qizil) va yotganlarni topish (F2, yashil) — o'rtada, yuqorida */}
-        <div className="flex flex-wrap justify-center gap-2">
-          <QuickAdmitButton />
-          <InpatientFinderButton />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-2">
+            <QuickAdmitButton />
+            <InpatientFinderButton />
+          </div>
+          <ShiftBar />
         </div>
         <ReceptionWorkspace key="legacy" ns={RECEPTION_LEGACY_NS} onLabel={() => undefined} />
       </div>
@@ -404,7 +407,9 @@ export function ReceptionPage() {
           <QuickAdmitButton />
           <InpatientFinderButton />
         </div>
-        <div className="hidden md:block" />
+        <div className="order-3 flex justify-end md:order-none">
+          <ShiftBar />
+        </div>
       </div>
 
       {/* key — sessiya almashganda butun forma o'z namespace'idan qayta o'qiladi */}
@@ -837,16 +842,23 @@ function ReceptionWorkspace({
   };
 
   const shiftOpen = Boolean(activeShift && (activeShift as { id?: string }).id);
+  const canCheckout =
+    Boolean(selectedPatient) && cart.length > 0 && shiftOpen && !checkoutMut.isPending;
+
+  // Ctrl+Enter — qabulni yakunlash (sichqonchaga qo'l cho'zmasdan; UX reja 5-4).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && canCheckout) {
+        e.preventDefault();
+        handleCheckoutClick();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   return (
-    <div className="space-y-5">
-      <PageHeader
-        eyebrow="Qabulxona"
-        title="Bemor qabul qilish"
-        description="Bemor ma'lumoti, xizmatlar, to'lov va navbat — bitta oynada."
-        actions={<ShiftBar />}
-      />
-
+    <div className="space-y-3">
       <InpatientCallsBanner />
 
       <ReferralsInbox
@@ -866,10 +878,10 @@ function ReceptionWorkspace({
         }}
       />
 
-      <div className="grid grid-cols-12 gap-4">
+      <div className="grid grid-cols-12 gap-3">
         {/* LEFT: Patient + Doctor + Services */}
-        <div className="col-span-12 space-y-4 lg:col-span-8">
-          <Section title="1. Bemor" padded>
+        <div className="col-span-12 space-y-3 lg:col-span-8">
+          <Section title="Bemor" padded={false} className="p-3">
             <PatientPicker
               selected={selectedPatient}
               onSelect={setSelectedPatient}
@@ -889,7 +901,16 @@ function ReceptionWorkspace({
                 tashlandi — har doim yangi qabul yaratiladi (existingApptId=null). */}
           </Section>
 
-          <Section title="2. Shifokor (ixtiyoriy)" padded>
+          <Section
+            title={
+              <span>
+                Shifokor{' '}
+                <span className="text-muted-foreground text-xs font-normal">(ixtiyoriy)</span>
+              </span>
+            }
+            padded={false}
+            className="p-3"
+          >
             <DoctorPicker
               doctors={(doctors as Doctor[] | undefined) ?? []}
               selected={doctorId}
@@ -900,20 +921,21 @@ function ReceptionWorkspace({
           <Section
             title={
               <span className="flex items-center gap-2">
-                <span>3. Xizmatlar</span>
+                <span>Xizmatlar</span>
                 <span className="text-muted-foreground text-xs font-normal">
                   <Kbd>+</Kbd> / <Kbd>\u2212</Kbd> miqdorni o&lsquo;zgartiradi
                 </span>
               </span>
             }
-            padded
+            padded={false}
+            className="p-3"
           >
             <ServicePicker services={(services as Service[] | undefined) ?? []} onAdd={addToCart} />
           </Section>
         </div>
 
         {/* RIGHT: Cart + Payment */}
-        <aside className="col-span-12 space-y-4 lg:col-span-4">
+        <aside className="col-span-12 space-y-3 lg:col-span-4">
           {/* Bemor tarixi: qarz, avvalgi shifokorlar, xizmatlar, tashxislar —
               yo'llanma berish va qayta yozishni osonlashtiradi. */}
           {selectedPatient?.id && (
@@ -924,8 +946,8 @@ function ReceptionWorkspace({
               serviceAction={serviceHistoryAction}
             />
           )}
-          <Card className="sticky top-4">
-            <CardContent className="space-y-4 p-4">
+          <Card className="sticky top-2">
+            <CardContent className="space-y-3 p-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-semibold">Savatcha</h3>
                 <Badge variant="outline">{cart.length} xizmat</Badge>
@@ -1191,14 +1213,14 @@ function ReceptionWorkspace({
                     }}
                   />
                 ) : (
-                  <div className="grid grid-cols-5 gap-1.5">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {PAYMENT_METHODS.filter((x) => payAllowed(x.value)).map((pm) => (
                       <button
                         key={pm.value}
                         type="button"
                         onClick={() => setPaymentMethod(pm.value)}
                         className={cn(
-                          'flex flex-col items-center gap-1 rounded-lg border px-2 py-2.5 text-[11px] font-medium transition',
+                          'flex h-9 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition',
                           paymentMethod === pm.value
                             ? 'border-primary bg-primary/10'
                             : 'hover:bg-accent',
@@ -1265,60 +1287,76 @@ function ReceptionWorkspace({
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="text-muted-foreground text-xs font-medium">Izoh</label>
-                <Input
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Masalan: ertaga kelishi aytildi"
-                />
-              </div>
+              {/* Kam ishlatiladiganlar — yopiq turadi (UX reja 5-4). */}
+              <details
+                className="group rounded-lg border px-2.5 py-1.5"
+                open={insuranceApply || notes.length > 0 ? true : undefined}
+              >
+                <summary className="text-muted-foreground flex cursor-pointer list-none items-center justify-between text-xs font-medium">
+                  <span>
+                    Qo‘shimcha: izoh · sug‘urta
+                    {notes ? ' · izoh bor' : ''}
+                    {insuranceApply ? ' · sug‘urta' : ''}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 transition group-open:rotate-180" />
+                </summary>
+                <div className="mt-2 space-y-2">
+                  <div className="space-y-1">
+                    <label className="text-muted-foreground text-xs font-medium">Izoh</label>
+                    <Input
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder="Masalan: ertaga kelishi aytildi"
+                    />
+                  </div>
 
-              {/* Sug'urta qoplanishi (opt-in) */}
-              <div className="rounded-lg border p-2">
-                <label className="flex items-center gap-2 text-xs font-medium">
-                  <input
-                    type="checkbox"
-                    checked={insuranceApply}
-                    onChange={(e) => setInsuranceApply(e.target.checked)}
-                  />
-                  Sug‘urtaga yozish (bemor faqat copay to‘laydi)
-                </label>
-                {insuranceApply &&
-                  coverage &&
-                  (coverage.applicable ? (
-                    <div className="mt-2 space-y-1 text-xs">
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">Sug‘urta qoplaydi</span>
-                        <span className="font-semibold text-emerald-600">
-                          {Number(coverage.insurer_total).toLocaleString('uz-UZ')} so‘m
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">Bemor copay</span>
-                        <span className="font-semibold">
-                          {Number(coverage.copay_total).toLocaleString('uz-UZ')} so‘m
-                        </span>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="mt-1 w-full text-xs"
-                        onClick={() => {
-                          setPaid(String(coverage.copay_total));
-                          setDebt('0');
-                        }}
-                      >
-                        Copay = {Number(coverage.copay_total).toLocaleString('uz-UZ')} so‘m
-                        (to‘lovga qo‘yish)
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="text-warning mt-2 text-xs">
-                      Bemorda faol sug‘urta shartnomasi topilmadi.
-                    </div>
-                  ))}
-              </div>
+                  {/* Sug'urta qoplanishi (opt-in) */}
+                  <div className="rounded-lg border p-2">
+                    <label className="flex items-center gap-2 text-xs font-medium">
+                      <input
+                        type="checkbox"
+                        checked={insuranceApply}
+                        onChange={(e) => setInsuranceApply(e.target.checked)}
+                      />
+                      Sug‘urtaga yozish (bemor faqat copay to‘laydi)
+                    </label>
+                    {insuranceApply &&
+                      coverage &&
+                      (coverage.applicable ? (
+                        <div className="mt-2 space-y-1 text-xs">
+                          <div className="flex justify-between">
+                            <span className="text-muted-foreground">Sug‘urta qoplaydi</span>
+                            <span className="font-semibold text-emerald-600">
+                              {Number(coverage.insurer_total).toLocaleString('uz-UZ')} so‘m
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-muted-foreground">Bemor copay</span>
+                            <span className="font-semibold">
+                              {Number(coverage.copay_total).toLocaleString('uz-UZ')} so‘m
+                            </span>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="mt-1 w-full text-xs"
+                            onClick={() => {
+                              setPaid(String(coverage.copay_total));
+                              setDebt('0');
+                            }}
+                          >
+                            Copay = {Number(coverage.copay_total).toLocaleString('uz-UZ')} so‘m
+                            (to‘lovga qo‘yish)
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="text-warning mt-2 text-xs">
+                          Bemorda faol sug‘urta shartnomasi topilmadi.
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              </details>
 
               {!shiftOpen && (
                 <div className="border-warning/40 bg-warning/10 text-warning rounded-lg border p-2 text-xs">
@@ -1344,6 +1382,7 @@ function ReceptionWorkspace({
                 {(paymentMethod === 'click' || paymentMethod === 'payme') && !qrReference
                   ? 'QR orqali to\u2018lov'
                   : 'Qabulni yakunlash'}
+                <Kbd className="ml-1 hidden opacity-80 sm:inline-flex">Ctrl+Enter</Kbd>
               </Button>
               {qrReference && (
                 <div className="border-success/40 bg-success/10 text-success flex items-center gap-2 rounded-lg border p-2 text-xs">
@@ -1357,7 +1396,7 @@ function ReceptionWorkspace({
       </div>
 
       {/* Pastda — to'liq jurnal (Moliya): bugungi kassa/dorixona/statsionar/qabul */}
-      <ReceptionJournal />
+      <CollapsibleJournal />
 
       {newPatientOpen && (
         <NewPatientDialog
@@ -1384,6 +1423,49 @@ function ReceptionWorkspace({
         patientId={selectedPatient?.id}
         shiftId={(activeShift as { id?: string } | null)?.id ?? null}
       />
+    </div>
+  );
+}
+
+/**
+ * Pastdagi jurnal — standart YIG'ILGAN (UX reja 5-5): qabul oynasi qisqa
+ * bo'ladi, jurnal kerak bo'lganda bir bosishda ochiladi. Holat shu qurilmada
+ * eslab qolinadi.
+ */
+function CollapsibleJournal() {
+  const KEY = 'clary.reception.journal.open';
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () => {
+    setOpen((o) => {
+      try {
+        localStorage.setItem(KEY, o ? '0' : '1');
+      } catch {
+        /* ignore */
+      }
+      return !o;
+    });
+  };
+  return (
+    <div className="space-y-2">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        className="bg-card hover:bg-accent/40 flex w-full items-center justify-between rounded-xl border px-4 py-2.5 text-sm transition"
+      >
+        <span className="font-semibold">Bugungi qabullar — jurnal</span>
+        <span className="text-primary inline-flex items-center gap-1 text-xs font-medium">
+          {open ? 'Yopish' : 'Ochish'}
+          <ChevronDown className={cn('h-4 w-4 transition', open && 'rotate-180')} />
+        </span>
+      </button>
+      {open && <ReceptionJournal />}
     </div>
   );
 }
@@ -1639,7 +1721,7 @@ function ServicePicker({ services, onAdd }: { services: Service[]; onAdd: (s: Se
           ))}
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+      <div className="grid grid-cols-2 gap-1.5 md:grid-cols-3 2xl:grid-cols-4">
         {filtered.map((s) => {
           const count = usage[s.id] ?? 0;
           return (
@@ -1647,7 +1729,7 @@ function ServicePicker({ services, onAdd }: { services: Service[]; onAdd: (s: Se
               key={s.id}
               type="button"
               onClick={() => handleAdd(s)}
-              className="bg-card hover:border-primary hover:shadow-elevation-1 relative flex flex-col rounded-lg border p-3 text-left transition"
+              className="bg-card hover:border-primary hover:bg-primary/5 relative flex flex-col rounded-lg border px-2.5 py-2 text-left transition"
             >
               {sort === 'popular' && count > 0 && (
                 <span className="absolute right-1 top-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
