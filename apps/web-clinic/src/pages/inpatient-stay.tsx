@@ -7,6 +7,7 @@ import {
   ArrowRightLeft,
   BedDouble,
   Calendar,
+  ChevronDown,
   CircleDollarSign,
   ClipboardList,
   FileDown,
@@ -33,10 +34,14 @@ import {
   CardTitle,
   Dialog,
   DialogContent,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   DialogHeader,
   DialogTitle,
   Input,
-  PageHeader,
   cn,
 } from '@clary/ui-web';
 
@@ -290,125 +295,83 @@ export function InpatientStayPage() {
   };
 
   return (
-    <div className="space-y-5">
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => navigate('/inpatient')}
-        className="gap-1 self-start"
-      >
-        <ArrowLeft className="h-4 w-4" /> Statsionar
-      </Button>
-
-      <PageHeader
-        eyebrow="Statsionar bemori"
-        title={patient?.full_name ?? 'Bemor'}
-        description={
-          stay.admission_reason ? `Sabab: ${stay.admission_reason}` : "Qabul sababi ko'rsatilmagan"
-        }
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-4">
+      {/* === Ixcham sarlavha (UX reja 4-4): bemor, holat, xona, shifokor, balans va
+           asosiy amallar bitta kartada; kam ishlatiladiganlar — "Boshqa" menyusida. === */}
+      <Card>
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              title="Bemor bilaguzugini chop etish (QR + ism, silent)"
-              onClick={() =>
-                void printLabel(
-                  wristbandLabelHtml({
-                    patientName: patient?.full_name ?? 'Bemor',
-                    patientId: patient?.id ?? id ?? '',
-                    room: roomLabel,
-                    clinicName: 'Clary',
-                  }),
-                  WRISTBAND_SIZE,
-                )
-              }
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              aria-label="Statsionarga qaytish"
+              onClick={() => navigate('/inpatient')}
             >
-              <Printer className="h-3.5 w-3.5" /> Bilaguzuk
+              <ArrowLeft className="h-4 w-4" />
             </Button>
-            <Badge
-              variant={status.tone as 'success' | 'default' | 'destructive'}
-              className="px-3 py-1"
-            >
+            <h1 className="text-xl font-semibold tracking-tight">
+              {patient?.full_name ?? 'Bemor'}
+            </h1>
+            <Badge variant={status.tone as 'success' | 'default' | 'destructive'}>
               {status.label}
             </Badge>
             {stay.status === 'admitted' && (
-              <Badge variant="outline" className="px-3 py-1">
-                <Calendar className="mr-1 h-3 w-3" />
+              <Badge variant="outline" className="gap-1">
+                <Calendar className="h-3 w-3" />
                 {days} kun
               </Badge>
             )}
+            <div className="flex-1" />
+            <span
+              className={
+                'rounded-full border px-3 py-1 text-sm font-semibold tabular-nums ' +
+                (balance < 0
+                  ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300'
+                  : balance > 0
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                    : 'text-muted-foreground')
+              }
+              title="Bemor hisobi (depozit − xarajatlar)"
+            >
+              {balance < 0 ? 'Qarz ' : balance > 0 ? 'Depozit ' : 'Balans '}
+              {fmt(Math.abs(balance))} so‘m
+            </span>
           </div>
-        }
-      />
 
-      {/* === Boshqarish paneli — barcha amallar bir joyda === */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">Boshqarish</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-wrap gap-2">
+          <div className="text-muted-foreground flex flex-wrap gap-x-5 gap-y-1 text-sm">
+            <span className="inline-flex items-center gap-1.5">
+              <BedDouble className="h-4 w-4" />
+              {room ? `№${room.number}${stay.bed_no ? ` / ${stay.bed_no}` : ''}` : 'Xona yo‘q'}
+              {room?.building && room?.floor != null
+                ? ` · ${room.building}, ${room.floor}-qavat`
+                : ''}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Stethoscope className="h-4 w-4" />
+              {doctor?.full_name ?? 'Shifokor tayinlanmagan'}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <CircleDollarSign className="h-4 w-4" />
+              {room?.daily_price_uzs ? `${fmt(room.daily_price_uzs)} so‘m / kun` : 'narx yo‘q'}
+              {stay.with_meal && stay.meal_daily_uzs ? ` + ${fmt(stay.meal_daily_uzs)} ovqat` : ''}
+            </span>
+            {stay.admission_reason && (
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <ClipboardList className="h-4 w-4 shrink-0" />
+                <span className="truncate">{stay.admission_reason}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 border-t pt-3">
             <Button
               size="sm"
-              variant="outline"
-              className="gap-1.5"
-              onClick={() => setShowAssign(true)}
-              disabled={stay.status !== 'admitted'}
-            >
-              <UserCheck className="h-3.5 w-3.5" />
-              Xodimlar
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="gap-1.5"
-              onClick={() => setShowChangeDoctor(true)}
-              disabled={stay.status !== 'admitted'}
-            >
-              <Stethoscope className="h-3.5 w-3.5" />
-              Shifokorni almashtirish
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="gap-1.5"
-              onClick={() => setShowTransfer(true)}
-              disabled={stay.status !== 'admitted'}
-            >
-              <ArrowRightLeft className="h-3.5 w-3.5" />
-              Boshqa xonaga ko'chirish
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="gap-1.5"
-              onClick={() => setShowMeals(true)}
-              disabled={stay.status !== 'admitted'}
-            >
-              <Utensils className="h-3.5 w-3.5" />
-              Ovqat oraliqlari
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
               className="gap-1.5"
               onClick={() => setShowService(true)}
               disabled={stay.status !== 'admitted'}
             >
-              <Plus className="h-3.5 w-3.5" />
-              Xizmat qo'shish
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="gap-1.5"
-              onClick={() => setShowAttendant(true)}
-              disabled={stay.status !== 'admitted'}
-            >
-              <UserCog className="h-3.5 w-3.5" />
-              Qarovchi
+              <Plus className="h-3.5 w-3.5" /> Xizmat qo‘shish
             </Button>
             <Button
               size="sm"
@@ -416,8 +379,7 @@ export function InpatientStayPage() {
               className="gap-1.5"
               onClick={() => setShowLedger(true)}
             >
-              <Wallet className="h-3.5 w-3.5" />
-              Hisob (debit/kredit)
+              <Wallet className="h-3.5 w-3.5" /> Hisob · to‘lov
             </Button>
             <Button
               size="sm"
@@ -425,90 +387,105 @@ export function InpatientStayPage() {
               className="gap-1.5"
               onClick={handlePrintDischargeReceipt}
             >
-              <Printer className="h-3.5 w-3.5" />
-              Chek
+              <Printer className="h-3.5 w-3.5" /> Chek
             </Button>
-            <Button size="sm" variant="outline" className="gap-1.5" onClick={handleExportPdf}>
-              <FileDown className="h-3.5 w-3.5" />
-              A4 PDF
-            </Button>
-            {stay.status === 'admitted' && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="outline" className="gap-1">
+                  Boshqa <ChevronDown className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-[14rem]">
+                <DropdownMenuItem
+                  disabled={stay.status !== 'admitted'}
+                  onSelect={() => setShowAssign(true)}
+                >
+                  <UserCheck className="h-4 w-4" /> Xodimlar (shifokor, hamshira)
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={stay.status !== 'admitted'}
+                  onSelect={() => setShowChangeDoctor(true)}
+                >
+                  <Stethoscope className="h-4 w-4" /> Shifokorni almashtirish
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={stay.status !== 'admitted'}
+                  onSelect={() => setShowTransfer(true)}
+                >
+                  <ArrowRightLeft className="h-4 w-4" /> Boshqa xonaga ko‘chirish
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={stay.status !== 'admitted'}
+                  onSelect={() => setShowMeals(true)}
+                >
+                  <Utensils className="h-4 w-4" /> Ovqat oraliqlari
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={stay.status !== 'admitted'}
+                  onSelect={() => setShowAttendant(true)}
+                >
+                  <UserCog className="h-4 w-4" /> Qarovchi
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() =>
+                    void printLabel(
+                      wristbandLabelHtml({
+                        patientName: patient?.full_name ?? 'Bemor',
+                        patientId: patient?.id ?? id ?? '',
+                        room: roomLabel,
+                        clinicName: 'Clary',
+                      }),
+                      WRISTBAND_SIZE,
+                    )
+                  }
+                >
+                  <Printer className="h-4 w-4" /> Bilaguzuk (QR)
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={handleExportPdf}>
+                  <FileDown className="h-4 w-4" /> A4 PDF hisobot
+                </DropdownMenuItem>
+                {canDelete && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      destructive
+                      disabled={deleteStayMut.isPending}
+                      onSelect={() => {
+                        const reason = window.prompt("O'chirish sababi (majburiy):")?.trim();
+                        if (!reason || reason.length < 3) {
+                          if (reason !== undefined)
+                            toast.error("Sabab kamida 3 belgidan iborat bo'lsin");
+                          return;
+                        }
+                        deleteStayMut.mutate(reason);
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4" /> Savatchaga o‘chirish
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <div className="flex-1" />
+            {stay.status === 'admitted' ? (
               <Button
                 size="sm"
                 variant="destructive"
                 className="gap-1.5"
                 onClick={() => setShowDischarge(true)}
               >
-                <LogOut className="h-3.5 w-3.5" />
-                Chiqarish
+                <LogOut className="h-3.5 w-3.5" /> Chiqarish
               </Button>
-            )}
-            {canDelete && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="gap-1.5 text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                disabled={deleteStayMut.isPending}
-                title="Savatchaga o'chirish"
-                onClick={() => {
-                  const reason = window.prompt("O'chirish sababi (majburiy):")?.trim();
-                  if (!reason || reason.length < 3) {
-                    if (reason !== undefined) toast.error("Sabab kamida 3 belgidan iborat bo'lsin");
-                    return;
-                  }
-                  deleteStayMut.mutate(reason);
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                O'chirish
-              </Button>
+            ) : (
+              <span className="text-muted-foreground text-xs">
+                Bemor {STATUS_LABEL[stay.status]?.label.toLowerCase() ?? stay.status} — faqat hisob
+                ko‘rinadi
+              </span>
             )}
           </div>
-          {stay.status !== 'admitted' && (
-            <div className="text-muted-foreground mt-2 text-[11px]">
-              Bemor allaqachon {STATUS_LABEL[stay.status]?.label.toLowerCase() ?? stay.status} —
-              faqat hisob ko'rinadi
-            </div>
-          )}
         </CardContent>
       </Card>
-
-      {/* === KPI kartochkalari === */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          icon={<BedDouble className="h-4 w-4" />}
-          label="Xona / yotoq"
-          value={room ? `№${room.number}${stay.bed_no ? ` / ${stay.bed_no}` : ''}` : '—'}
-          sub={
-            room?.building && room?.floor != null
-              ? `${room.building} • ${room.floor}-qavat`
-              : undefined
-          }
-        />
-        <KpiCard
-          icon={<Stethoscope className="h-4 w-4" />}
-          label="Shifokor"
-          value={doctor?.full_name ?? 'Tayinlanmagan'}
-          sub={doctor?.phone ?? undefined}
-        />
-        <KpiCard
-          icon={<CircleDollarSign className="h-4 w-4" />}
-          label="Kunlik narx"
-          value={room?.daily_price_uzs ? `${fmt(room.daily_price_uzs)} so'm` : '—'}
-          sub={
-            stay.with_meal && stay.meal_daily_uzs
-              ? `+ ${fmt(stay.meal_daily_uzs)} ovqat`
-              : undefined
-          }
-        />
-        <KpiCard
-          icon={<Wallet className="h-4 w-4" />}
-          label="Balans"
-          value={`${fmt(balance)} so'm`}
-          sub={balance < 0 ? 'Qarzdor' : balance > 0 ? 'Depozit qoldi' : 'Yopiq hisob'}
-          tone={balance < 0 ? 'danger' : balance > 0 ? 'success' : 'default'}
-        />
-      </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* === Chap ustun: Bemor + Davolanish ma'lumotlari === */}
@@ -1241,40 +1218,6 @@ function AdmittedAtEditor({
   );
 }
 
-function KpiCard({
-  icon,
-  label,
-  value,
-  sub,
-  tone = 'default',
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  sub?: string;
-  tone?: 'default' | 'success' | 'danger';
-}) {
-  return (
-    <Card>
-      <CardContent className="p-4">
-        <div className="text-muted-foreground mb-1 flex items-center gap-2 text-xs uppercase tracking-wide">
-          {icon}
-          {label}
-        </div>
-        <div
-          className={cn(
-            'text-lg font-bold',
-            tone === 'success' && 'text-emerald-600',
-            tone === 'danger' && 'text-red-600',
-          )}
-        >
-          {value}
-        </div>
-        {sub && <div className="text-muted-foreground mt-0.5 text-xs">{sub}</div>}
-      </CardContent>
-    </Card>
-  );
-}
 
 // Eslatma: LogOut/Plus iconlar boshqa joyda ishlatiladi
 void LogOut;

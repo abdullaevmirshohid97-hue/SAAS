@@ -24,6 +24,7 @@ import { Audit } from '../../common/decorators/audit.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { SupabaseService } from '../../common/services/supabase.service';
+import { fetchAllRows } from '../../common/fetch-all';
 import {
   AdmitReferralFields,
   ReferralAgentsModule,
@@ -378,9 +379,32 @@ class InpatientService {
     if (opts.status) q = q.eq('status', opts.status);
     const { data, error } = await q;
     if (error) throw new BadRequestException(error.message);
-    const rows = (data ?? []) as Array<
-      Record<string, unknown> & { referring_doctor_id?: string | null; agent_id?: string | null }
+    let rows = (data ?? []) as Array<
+      Record<string, unknown> & {
+        id: string;
+        referring_doctor_id?: string | null;
+        agent_id?: string | null;
+      }
     >;
+
+    // Faol bemorlar ro'yxatida har stay balansi (qarz manfiy / depozit musbat) —
+    // ixcham jadvalda "Balans" ustuni uchun (UX reja 4-3). Bitta so'rov, sahifalab.
+    if (opts.status === 'admitted' && rows.length > 0) {
+      const ids = rows.map((r) => r.id);
+      const ledger = await fetchAllRows<{ stay_id: string; amount_uzs: number }>((a, b) =>
+        admin
+          .from('patient_ledger')
+          .select('stay_id, amount_uzs')
+          .eq('clinic_id', clinicId)
+          .in('stay_id', ids)
+          .order('id')
+          .range(a, b),
+      ).catch(() => [] as Array<{ stay_id: string; amount_uzs: number }>);
+      const bal = new Map<string, number>();
+      for (const l of ledger)
+        bal.set(l.stay_id, (bal.get(l.stay_id) ?? 0) + Number(l.amount_uzs ?? 0));
+      rows = rows.map((r) => ({ ...r, balance_uzs: bal.get(r.id) ?? 0 }));
+    }
 
     // Yo'llanma: yo'llagan shifokor / agent nomi (ro'yxatda belgi va filtr uchun).
     // Alohida so'rov — migratsiya qo'llanmagan bo'lsa ham ro'yxat buzilmaydi.

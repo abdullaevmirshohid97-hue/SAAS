@@ -10,6 +10,12 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   EmptyState,
   Input,
   PageHeader,
@@ -18,7 +24,6 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  StatCard,
   cn,
 } from '@clary/ui-web';
 import {
@@ -31,6 +36,7 @@ import {
   CircleDollarSign,
   LogOut,
   MapPin,
+  MoreHorizontal,
   Phone,
   Plus,
   Printer,
@@ -39,7 +45,6 @@ import {
   Stethoscope,
   Trash2,
   UserCheck,
-  UserCog,
   UserPlus,
   Utensils,
   Wallet,
@@ -63,6 +68,10 @@ import {
 } from '@/lib/print-receipt';
 import { PaymentSplitEditor, type PaymentLeg } from '@/components/cashier/payment-split-editor';
 import { EncashDialog } from '@/components/cashier/encash-dialog';
+import { SettleBankDialog } from '@/components/cashier/settle-bank-dialog';
+import { PlaceCard } from '@/components/cashier/place-card';
+import { KpiTile } from '@/components/analytics/bits';
+import { PeriodPicker, usePeriod } from '@/components/period/period-picker';
 import { DrawerPanelDialog } from '@/components/cashier/drawer-panel-dialog';
 import { SafePanelDialog } from '@/components/cashier/safe-panel-dialog';
 import { KpiDetailDialog, type KpiMetric } from '@/components/cashier/kpi-detail-dialog';
@@ -121,6 +130,8 @@ export type Stay = {
   admission_channel?: string | null;
   referring_doctor?: { id: string; name: string; specialty: string | null } | null;
   agent?: { id: string; name: string } | null;
+  /** Faol ro'yxatda: stay balansi (qarz manfiy, depozit musbat). */
+  balance_uzs?: number;
 };
 
 type InpatientView =
@@ -202,109 +213,66 @@ export function InpatientPage() {
     0,
   );
 
+  const activeStays = (stays as Stay[] | undefined) ?? [];
+  const totalDebt = activeStays.reduce((s, x) => s + Math.min(0, x.balance_uzs ?? 0), 0);
+  const totalDeposit = activeStays.reduce((s, x) => s + Math.max(0, x.balance_uzs ?? 0), 0);
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <ShiftWarningBanner />
-      <PageHeader
-        eyebrow="Statsionar"
-        title="Bemorlar va xonalar"
-        description="Xonalar xaritasi, qabul, davolash jadvali va bemor hisobi."
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="bg-muted/30 inline-flex rounded-md border p-0.5">
-              {(
-                [
-                  { id: 'map', label: 'Xonalar' },
-                  { id: 'current', label: 'Faol bemorlar' },
-                  { id: 'cashier', label: 'Kassa' },
-                  { id: 'journal', label: 'Jurnal' },
-                  { id: 'debtors', label: 'Qarzdorlar' },
-                  { id: 'history', label: 'Barcha (tarix)' },
-                  ...(isAdmin ? [{ id: 'referrals', label: 'Agentlar hisobi' } as const] : []),
-                ] as const
-              ).map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => setView(v.id)}
-                  className={cn(
-                    'rounded px-3 py-1.5 text-xs font-medium transition',
-                    view === v.id ? 'bg-background shadow-sm' : 'text-muted-foreground',
-                  )}
-                >
-                  {v.label}
-                </button>
-              ))}
-            </div>
-            <Badge variant="secondary" className="gap-1">
-              <BedDouble className="h-3.5 w-3.5" />
-              {totalOccupied}/{totalCapacity} band
-            </Badge>
-            <Button size="sm" onClick={() => navigate('/inpatient/admit')}>
-              <UserPlus className="mr-1 h-4 w-4" />
-              Yangi qabul
-            </Button>
-          </div>
-        }
-      />
-
-      {/* ============ KPI kartochkalar (har doim tepada, map view'da) ============ */}
-      {view === 'map' && (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <StatCard
-            label="Jami xonalar"
-            value={String(totalRooms)}
-            icon={<BedDouble className="h-4 w-4" />}
-            tone="info"
-          />
-          <StatCard
-            label="Band joylar"
-            value={`${totalOccupied} / ${totalCapacity}`}
-            icon={<UserCheck className="h-4 w-4" />}
-            tone={
-              totalOccupied >= totalCapacity
-                ? 'danger'
-                : totalOccupied > totalCapacity * 0.75
-                  ? 'warning'
-                  : 'success'
-            }
-          />
-          <StatCard
-            label="Faol bemorlar"
-            value={String(((stays as Stay[] | undefined) ?? []).length)}
-            icon={<Activity className="h-4 w-4" />}
-            tone="default"
-          />
-          <StatCard
-            label="Bo'sh joy"
-            value={String(Math.max(0, totalCapacity - totalOccupied))}
-            icon={<Plus className="h-4 w-4" />}
-            tone="success"
-          />
+      {/* Ixcham sarlavha (UX reja 4-1): 4 ta katta karta o'rniga bitta chip. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-1 text-2xl font-semibold tracking-tight">Statsionar</h1>
+        <div className="bg-muted/40 inline-flex flex-wrap gap-0.5 rounded-lg border p-0.5">
+          {(
+            [
+              { id: 'map', label: 'Xonalar' },
+              { id: 'current', label: `Faol bemorlar ${activeStays.length}` },
+              { id: 'cashier', label: 'Kassa' },
+              { id: 'journal', label: 'Jurnal' },
+              { id: 'debtors', label: 'Qarzdorlar' },
+              { id: 'history', label: 'Tarix' },
+              ...(isAdmin ? [{ id: 'referrals', label: 'Agentlar' } as const] : []),
+            ] as const
+          ).map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              onClick={() => setView(v.id)}
+              className={cn(
+                'h-7 rounded-md px-2.5 text-xs font-medium transition',
+                view === v.id
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {v.label}
+            </button>
+          ))}
         </div>
-      )}
-
-      {/* ============ FAOL BEMORLAR — map view'da tepada (xaritadan oldin) ============ */}
-      {view === 'map' && ((stays as Stay[] | undefined) ?? []).length > 0 && (
-        <Card className="border-emerald-200 bg-emerald-50/30">
-          <CardContent className="space-y-2 p-4">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-sm font-semibold">
-                <Activity className="h-4 w-4 text-emerald-600" />
-                Faol bemorlar ({((stays as Stay[] | undefined) ?? []).length})
-              </h3>
-              <Badge variant="secondary" className="text-[10px]">
-                Hozir davolanmoqda
-              </Badge>
-            </div>
-            <div className="divide-y divide-emerald-100">
-              {(stays as Stay[]).map((s) => (
-                <StayRow key={s.id} stay={s} />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
+        <div className="flex-1" />
+        <span className="bg-card rounded-full border px-3 py-1 text-xs">
+          <BedDouble className="mr-1 inline h-3.5 w-3.5" />
+          <b className="font-semibold">
+            {totalOccupied}/{totalCapacity}
+          </b>{' '}
+          band ·{' '}
+          <b className="font-semibold text-emerald-700 dark:text-emerald-400">
+            {Math.max(0, totalCapacity - totalOccupied)}
+          </b>{' '}
+          bo‘sh
+          {totalDebt < 0 && (
+            <>
+              {' '}
+              · qarz <b className="text-rose-700 dark:text-rose-400">{fmtUzs(-totalDebt)}</b>
+            </>
+          )}
+        </span>
+        <Button size="sm" onClick={() => navigate('/inpatient/admit')}>
+          <UserPlus className="mr-1 h-4 w-4" />
+          Yangi qabul
+        </Button>
+      </div>
 
       {/* ============ Kontent (map / current / history) ============ */}
       {view === 'referrals' && isAdmin ? (
@@ -350,74 +318,123 @@ export function InpatientPage() {
         />
       ) : (
         (() => {
-          // Binolar bo'yicha guruhlash — agar 2+ bo'lsa chap/o'ng panel, aks holda
-          // to'liq kenglik. Backend buildings[] qaytaradi (yangi), floors[] zaxira.
+          // Xonalar xaritasi (chapda, ixcham) + faol bemorlar jadvali (o'ngda) —
+          // UX reja 4-2 / 4-3. Binolar ketma-ket; qavat — bitta qator.
           const buildings = map?.buildings ?? [];
-          const multipleBuildings = buildings.length >= 2;
-          // Eski mijozlar uchun: buildings yo'q bo'lsa floors[] ni "Asosiy bino"ga
-          // jamlab ko'rsatamiz.
           const list = buildings.length
             ? buildings
             : [{ building: 'Asosiy bino', floors: map?.floors ?? [] }];
-
           return (
-            <div
-              className={
-                multipleBuildings
-                  ? 'lg:divide-border grid gap-0 lg:grid-cols-2 lg:divide-x'
-                  : 'space-y-4'
-              }
-            >
-              {list.map((b, idx) => (
-                <div
-                  key={b.building}
-                  className={cn(
-                    'space-y-4',
-                    multipleBuildings && (idx === 0 ? 'lg:pr-4' : 'lg:pl-4'),
-                  )}
-                >
-                  {multipleBuildings && (
-                    <div className="flex items-center gap-2 border-b pb-2">
-                      <span className="bg-primary/10 text-primary rounded-md px-2.5 py-1 text-sm font-semibold">
-                        {b.building}
+            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+              <Card>
+                <CardContent className="space-y-3 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold">Xonalar</h2>
+                    <div className="text-muted-foreground flex flex-wrap gap-3 text-[11px]">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="bg-foreground/70 h-2.5 w-2.5 rounded-full" /> band
                       </span>
-                      <span className="text-muted-foreground text-xs">
-                        {b.floors.reduce((s, f) => s + f.rooms.length, 0)} xona
+                      <span className="inline-flex items-center gap-1">
+                        <span className="border-muted-foreground/60 h-2.5 w-2.5 rounded-full border-[1.5px]" />{' '}
+                        bo‘sh
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="h-2.5 w-3 rounded-sm border border-rose-300 bg-rose-50 dark:bg-rose-950/40" />{' '}
+                        to‘la
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="h-2.5 w-3 rounded-sm border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40" />{' '}
+                        bo‘sh xona
                       </span>
                     </div>
-                  )}
-                  {b.floors.map((f) => (
-                    <Card key={`${b.building}-${f.floor}`}>
-                      <CardContent className="space-y-3 p-4">
-                        <div className="flex items-center justify-between">
-                          <h3 className="text-muted-foreground text-sm font-semibold uppercase tracking-wide">
-                            {f.floor === 0 ? 'Asosiy qavat' : `${f.floor}-qavat`}
-                          </h3>
-                          <span className="text-muted-foreground text-xs">
-                            {f.rooms.length} xona
-                          </span>
-                        </div>
-                        <div
-                          className={
-                            multipleBuildings
-                              ? 'grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-3'
-                              : 'grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6'
-                          }
-                        >
-                          {f.rooms.map((r) => (
-                            <RoomTile
-                              key={r.id}
-                              room={r}
-                              onAdmit={() => navigate(`/inpatient/admit?room=${r.id}`)}
-                              onSelect={(stayId) => navigate(`/inpatient/stays/${stayId}`)}
-                            />
-                          ))}
-                        </div>
-                      </CardContent>
-                    </Card>
+                  </div>
+                  {list.map((b) => (
+                    <div key={b.building} className="space-y-2">
+                      {list.length > 1 && (
+                        <div className="text-primary text-xs font-semibold">{b.building}</div>
+                      )}
+                      {b.floors.map((f) => {
+                        const occ = f.rooms.reduce((s, r) => s + r.occupied, 0);
+                        const cap = f.rooms.reduce((s, r) => s + r.capacity, 0);
+                        return (
+                          <div
+                            key={`${b.building}-${f.floor}`}
+                            className="flex items-start gap-3 border-t pt-2 first:border-t-0 first:pt-0"
+                          >
+                            <div className="w-16 shrink-0">
+                              <div className="text-xs font-semibold">
+                                {f.floor === 0 ? 'Asosiy' : `${f.floor}-qavat`}
+                              </div>
+                              <div className="text-muted-foreground text-[11px]">
+                                {occ}/{cap} band
+                              </div>
+                            </div>
+                            <div className="flex min-w-0 flex-wrap gap-1.5">
+                              {f.rooms.map((r) => (
+                                <RoomTile
+                                  key={r.id}
+                                  room={r}
+                                  onAdmit={() => navigate(`/inpatient/admit?room=${r.id}`)}
+                                  onSelect={(stayId) => navigate(`/inpatient/stays/${stayId}`)}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   ))}
-                </div>
-              ))}
+                </CardContent>
+              </Card>
+
+              <Card className="overflow-hidden">
+                <CardContent className="p-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
+                    <h2 className="text-sm font-semibold">
+                      Faol bemorlar{' '}
+                      <span className="text-muted-foreground font-normal">
+                        · {activeStays.length}
+                      </span>
+                    </h2>
+                    <span className="text-muted-foreground text-xs">
+                      qarz <b className="text-rose-700 dark:text-rose-400">{fmtUzs(-totalDebt)}</b>{' '}
+                      · depozit{' '}
+                      <b className="text-emerald-700 dark:text-emerald-400">
+                        {fmtUzs(totalDeposit)}
+                      </b>
+                    </span>
+                  </div>
+                  {activeStays.length === 0 ? (
+                    <div className="text-muted-foreground p-6 text-sm">
+                      Hozir davolanayotgan bemor yo‘q
+                    </div>
+                  ) : (
+                    <div className="max-h-[70vh] overflow-auto">
+                      <table className="w-full text-sm">
+                        <thead className="bg-muted/40 text-muted-foreground sticky top-0 z-10 text-xs">
+                          <tr>
+                            <th className="px-3 py-2 text-left font-medium">Bemor</th>
+                            <th className="px-3 py-2 text-left font-medium">Xona</th>
+                            <th className="px-3 py-2 text-right font-medium">Kun</th>
+                            <th className="px-3 py-2 text-left font-medium">Shifokor</th>
+                            <th className="px-3 py-2 text-right font-medium">Balans</th>
+                            <th className="px-3 py-2">
+                              <span className="sr-only">Amallar</span>
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y">
+                          {[...activeStays]
+                            .sort((a, b) => (a.balance_uzs ?? 0) - (b.balance_uzs ?? 0))
+                            .map((s) => (
+                              <StayRow key={s.id} stay={s} />
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
             </div>
           );
         })()
@@ -436,71 +453,62 @@ function RoomTile({
   onSelect: (stayId: string) => void;
 }) {
   const full = room.vacancy === 0;
-  const partial = room.occupied > 0 && !full;
   const empty = room.occupied === 0;
-  const utilization = room.capacity > 0 ? (room.occupied / room.capacity) * 100 : 0;
   return (
-    <div
-      className={cn(
-        'group flex min-h-[120px] flex-col justify-between rounded-xl border-2 p-3 transition',
-        full && 'border-destructive/50 bg-destructive/5',
-        partial && 'border-amber-400/60 bg-amber-50/60 dark:bg-amber-950/20',
-        empty &&
-          'border-emerald-400/60 bg-emerald-50/60 hover:border-emerald-500 dark:bg-emerald-950/20',
-      )}
-    >
-      <div>
-        <div className="flex items-center justify-between">
-          <div className="font-semibold">№ {room.number}</div>
-          {room.includes_meals && <Utensils className="text-muted-foreground h-3.5 w-3.5" />}
-        </div>
-        {room.section && (
-          <div className="text-muted-foreground truncate text-xs">{room.section}</div>
-        )}
-        <div className="text-muted-foreground mt-2 flex items-center gap-1 text-xs">
-          <BedDouble className="h-3 w-3" /> {room.occupied}/{room.capacity}
-        </div>
-        <div className="bg-muted mt-1 h-1.5 overflow-hidden rounded-full">
-          <div
-            className={cn(
-              'h-full transition-all',
-              utilization >= 100
-                ? 'bg-destructive'
-                : utilization >= 75
-                  ? 'bg-warning'
-                  : 'bg-success',
-            )}
-            style={{ width: `${Math.min(100, utilization)}%` }}
-          />
-        </div>
-      </div>
-
-      <div className="mt-2 space-y-1">
-        {room.occupants.slice(0, 2).map((o) => (
-          <button
-            key={o.id}
-            onClick={() => onSelect(o.id)}
-            className="bg-accent/40 hover:bg-accent block w-full truncate rounded px-1.5 py-0.5 text-left text-[11px]"
-          >
-            {o.patient?.full_name ?? '—'}
-          </button>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          title={`№${room.number}: ${room.occupied} band, ${Math.max(0, room.capacity - room.occupied)} bo‘sh`}
+          className={cn(
+            'flex h-16 w-24 flex-col justify-between rounded-lg border px-2 py-1.5 text-left transition hover:shadow-sm',
+            full && 'border-rose-300 bg-rose-50 dark:border-rose-900 dark:bg-rose-950/30',
+            empty &&
+              'border-emerald-300 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/30',
+            !full && !empty && 'bg-card',
+          )}
+        >
+          <span className="flex w-full items-baseline justify-between gap-1">
+            <span className="text-sm font-semibold">{room.number}</span>
+            <span className="text-muted-foreground flex items-center gap-0.5 truncate text-[10px]">
+              {room.includes_meals && <Utensils className="h-3 w-3" />}
+              {room.section ?? ''}
+            </span>
+          </span>
+          <span className="flex flex-wrap gap-[3px]">
+            {Array.from({ length: room.capacity }, (_, i) => (
+              <span
+                key={i}
+                className={cn(
+                  'h-2.5 w-2.5 rounded-full',
+                  i < room.occupied
+                    ? 'bg-foreground/70'
+                    : 'border-muted-foreground/60 border-[1.5px]',
+                )}
+              />
+            ))}
+          </span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-[13rem]">
+        <DropdownMenuLabel className="normal-case">
+          №{room.number} · {room.occupied}/{room.capacity} band
+        </DropdownMenuLabel>
+        {room.occupants.map((o) => (
+          <DropdownMenuItem key={o.id} onSelect={() => onSelect(o.id)}>
+            <Eye className="h-4 w-4" /> {o.patient?.full_name ?? '—'}
+          </DropdownMenuItem>
         ))}
-        {room.occupants.length > 2 && (
-          <div className="text-muted-foreground text-[10px]">+{room.occupants.length - 2} yana</div>
-        )}
         {!full && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-6 w-full gap-1 text-[10px]"
-            onClick={onAdmit}
-          >
-            <Plus className="h-3 w-3" />
-            Qabul
-          </Button>
+          <>
+            {room.occupants.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem onSelect={onAdmit}>
+              <Plus className="h-4 w-4" /> Shu xonaga qabul
+            </DropdownMenuItem>
+          </>
         )}
-      </div>
-    </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -550,187 +558,184 @@ function StayRow({ stay }: { stay: Stay }) {
     Math.round((Date.now() - new Date(stay.admitted_at).getTime()) / 86_400_000),
   );
 
+  const bal = stay.balance_uzs ?? 0;
+
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 py-2">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <div className="truncate font-medium">{stay.patient?.full_name ?? '—'}</div>
-          {stay.room && (
-            <Badge variant="outline" className="text-[10px]">
-              № {stay.room.number}
-              {stay.bed_no ? ` / ${stay.bed_no}` : ''}
-            </Badge>
-          )}
+    <tr
+      className="hover:bg-muted/40 cursor-pointer"
+      onClick={(e) => {
+        // Tugma/menyu bosilganda qator navigatsiyasi ishlamasin.
+        if ((e.target as HTMLElement).closest('button,[role="menuitem"],[role="dialog"]')) return;
+        navigate(`/inpatient/stays/${stay.id}`);
+      }}
+    >
+      <td className="px-3 py-2">
+        <div className="font-medium">{stay.patient?.full_name ?? '—'}</div>
+        <div className="text-muted-foreground text-xs">
+          {new Date(stay.admitted_at).toLocaleDateString('uz-UZ')} dan
           {stay.admission_channel === 'referral' && (
-            <Badge
-              variant="secondary"
-              className="bg-emerald-100 text-[10px] text-emerald-800"
+            <span
+              className="ml-1.5 font-medium text-emerald-700 dark:text-emerald-400"
               title={[stay.referring_doctor?.name, stay.agent?.name].filter(Boolean).join(' · ')}
             >
-              Yo‘llanma
-            </Badge>
+              · yo‘llanma
+            </span>
           )}
         </div>
-        <div className="text-muted-foreground text-xs">
-          {days} kun • {new Date(stay.admitted_at).toLocaleDateString()} •{' '}
-          {stay.doctor?.full_name ?? 'Shifokor tayinlanmagan'}
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-0.5">
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-8 w-8 p-0"
-          onClick={() => navigate(`/inpatient/stays/${stay.id}`)}
-          title="Batafsil ko'rish"
-        >
-          <Eye className="h-4 w-4" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-8 w-8 p-0"
-          onClick={() => setShowAssign(true)}
-          title="Xodimlar"
-        >
-          <UserCheck className="h-4 w-4" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-8 w-8 p-0"
-          onClick={() => setShowMeals(true)}
-          title="Ovqat oraliqlari"
-        >
-          <Utensils className="h-4 w-4" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-8 w-8 p-0"
-          onClick={() => setShowLedger(true)}
-          title="Hisob"
-        >
-          <Wallet className="h-4 w-4" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-8 w-8 p-0"
-          onClick={() => setShowTransfer(true)}
-          title="Boshqa xonaga ko'chirish"
-        >
-          <ArrowRightLeft className="h-4 w-4" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-8 w-8 p-0"
-          onClick={() => setShowChangeDoctor(true)}
-          title="Shifokorni o'zgartirish"
-        >
-          <Stethoscope className="h-4 w-4" />
-        </Button>
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 tabular-nums">
+        {stay.room ? `№${stay.room.number}${stay.bed_no ? ` / ${stay.bed_no}` : ''}` : '—'}
+      </td>
+      <td className="px-3 py-2 text-right tabular-nums">{days}</td>
+      <td className="text-muted-foreground max-w-[160px] truncate px-3 py-2 text-xs">
+        {stay.doctor?.full_name ?? 'tayinlanmagan'}
+      </td>
+      <td
+        className={cn(
+          'whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums',
+          bal < 0 && 'text-rose-700 dark:text-rose-400',
+          bal > 0 && 'text-emerald-700 dark:text-emerald-400',
+          bal === 0 && 'text-muted-foreground font-normal',
+        )}
+        title={bal < 0 ? 'Qarz' : bal > 0 ? 'Depozit qoldig‘i' : 'Hisob yopiq'}
+      >
+        {bal === 0 ? '0' : `${bal > 0 ? '+' : '−'}${fmtUzs(Math.abs(bal))}`}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 text-right">
         <Button
           size="sm"
           variant="outline"
-          className="ml-1 h-8 gap-1 text-xs"
-          onClick={() => setShowDischarge(true)}
-          title="Statsionardan chiqarish"
+          className="h-7 gap-1 px-2 text-xs"
+          onClick={() => setShowLedger(true)}
         >
-          <LogOut className="h-3.5 w-3.5" />
-          Chiqarish
+          <Wallet className="h-3.5 w-3.5" /> Hisob
         </Button>
-      </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-1 h-7 w-7 p-0"
+              aria-label="Boshqa amallar"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-[13rem]">
+            <DropdownMenuItem onSelect={() => navigate(`/inpatient/stays/${stay.id}`)}>
+              <Eye className="h-4 w-4" /> Batafsil
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setShowAssign(true)}>
+              <UserCheck className="h-4 w-4" /> Xodimlar
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setShowMeals(true)}>
+              <Utensils className="h-4 w-4" /> Ovqat oraliqlari
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setShowTransfer(true)}>
+              <ArrowRightLeft className="h-4 w-4" /> Boshqa xonaga ko‘chirish
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setShowChangeDoctor(true)}>
+              <Stethoscope className="h-4 w-4" /> Shifokorni almashtirish
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem destructive onSelect={() => setShowDischarge(true)}>
+              <LogOut className="h-4 w-4" /> Statsionardan chiqarish
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
-      <Dialog open={showDischarge} onOpenChange={setShowDischarge}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Statsionardan chiqarish</DialogTitle>
-          </DialogHeader>
-          <DischargeForm
-            stayId={stay.id}
-            onSubmit={(body) => dischargeMut.mutate(body)}
-            pending={dischargeMut.isPending}
-            onCancel={() => setShowDischarge(false)}
-          />
-        </DialogContent>
-      </Dialog>
+        <Dialog open={showDischarge} onOpenChange={setShowDischarge}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Statsionardan chiqarish</DialogTitle>
+            </DialogHeader>
+            <DischargeForm
+              stayId={stay.id}
+              onSubmit={(body) => dischargeMut.mutate(body)}
+              pending={dischargeMut.isPending}
+              onCancel={() => setShowDischarge(false)}
+            />
+          </DialogContent>
+        </Dialog>
 
-      <Dialog open={showLedger} onOpenChange={setShowLedger}>
-        <DialogContent className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle>{stay.patient?.full_name ?? 'Bemor'} — hisob</DialogTitle>
-          </DialogHeader>
-          <LedgerPanel
-            patientId={stay.patient_id}
-            stayId={stay.id}
-            patientName={stay.patient?.full_name ?? null}
-            balance={ledger?.balance ?? 0}
-            entries={(ledger?.entries as LedgerEntry[] | undefined) ?? []}
-          />
-        </DialogContent>
-      </Dialog>
+        <Dialog open={showLedger} onOpenChange={setShowLedger}>
+          <DialogContent className="max-w-xl">
+            <DialogHeader>
+              <DialogTitle>{stay.patient?.full_name ?? 'Bemor'} — hisob</DialogTitle>
+            </DialogHeader>
+            <LedgerPanel
+              patientId={stay.patient_id}
+              stayId={stay.id}
+              patientName={stay.patient?.full_name ?? null}
+              balance={ledger?.balance ?? 0}
+              entries={(ledger?.entries as LedgerEntry[] | undefined) ?? []}
+            />
+          </DialogContent>
+        </Dialog>
 
-      <Dialog open={showAssign} onOpenChange={setShowAssign}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{stay.patient?.full_name ?? 'Bemor'} — xodimlar</DialogTitle>
-          </DialogHeader>
-          <AssignmentsPanel
-            stayId={stay.id}
-            assignments={(assignments as Assignment[] | undefined) ?? []}
-            onChanged={() => qc.invalidateQueries({ queryKey: ['inp-assignments', stay.id] })}
-          />
-        </DialogContent>
-      </Dialog>
+        <Dialog open={showAssign} onOpenChange={setShowAssign}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle>{stay.patient?.full_name ?? 'Bemor'} — xodimlar</DialogTitle>
+            </DialogHeader>
+            <AssignmentsPanel
+              stayId={stay.id}
+              assignments={(assignments as Assignment[] | undefined) ?? []}
+              onChanged={() => qc.invalidateQueries({ queryKey: ['inp-assignments', stay.id] })}
+            />
+          </DialogContent>
+        </Dialog>
 
-      <Dialog open={showTransfer} onOpenChange={setShowTransfer}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Xona ko‘chirish — {stay.patient?.full_name ?? 'Bemor'}</DialogTitle>
-          </DialogHeader>
-          <TransferPanel
-            stayId={stay.id}
-            currentRoomId={stay.room?.id ?? null}
-            onDone={() => {
-              setShowTransfer(false);
-              qc.invalidateQueries({ queryKey: ['inpatient-room-map'] });
-              qc.invalidateQueries({ queryKey: ['inpatient-stays'] });
-            }}
-          />
-        </DialogContent>
-      </Dialog>
+        <Dialog open={showTransfer} onOpenChange={setShowTransfer}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Xona ko‘chirish — {stay.patient?.full_name ?? 'Bemor'}</DialogTitle>
+            </DialogHeader>
+            <TransferPanel
+              stayId={stay.id}
+              currentRoomId={stay.room?.id ?? null}
+              onDone={() => {
+                setShowTransfer(false);
+                qc.invalidateQueries({ queryKey: ['inpatient-room-map'] });
+                qc.invalidateQueries({ queryKey: ['inpatient-stays'] });
+              }}
+            />
+          </DialogContent>
+        </Dialog>
 
-      <Dialog open={showMeals} onOpenChange={setShowMeals}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Ovqat oraliqlari — {stay.patient?.full_name ?? 'Bemor'}</DialogTitle>
-          </DialogHeader>
-          <MealPeriodsPanel stayId={stay.id} defaultDailyUzs={stay.room?.daily_price_uzs ? 0 : 0} />
-        </DialogContent>
-      </Dialog>
+        <Dialog open={showMeals} onOpenChange={setShowMeals}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle>Ovqat oraliqlari — {stay.patient?.full_name ?? 'Bemor'}</DialogTitle>
+            </DialogHeader>
+            <MealPeriodsPanel
+              stayId={stay.id}
+              defaultDailyUzs={stay.room?.daily_price_uzs ? 0 : 0}
+            />
+          </DialogContent>
+        </Dialog>
 
-      <Dialog open={showChangeDoctor} onOpenChange={setShowChangeDoctor}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              Shifokorni o‘zgartirish — {stay.patient?.full_name ?? 'Bemor'}
-            </DialogTitle>
-          </DialogHeader>
-          <ChangeDoctorPanel
-            stayId={stay.id}
-            currentDoctorId={stay.doctor?.id ?? null}
-            currentDoctorName={stay.doctor?.full_name ?? null}
-            onDone={() => {
-              setShowChangeDoctor(false);
-              qc.invalidateQueries({ queryKey: ['inpatient-room-map'] });
-              qc.invalidateQueries({ queryKey: ['inpatient-stays'] });
-            }}
-          />
-        </DialogContent>
-      </Dialog>
-    </div>
+        <Dialog open={showChangeDoctor} onOpenChange={setShowChangeDoctor}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>
+                Shifokorni o‘zgartirish — {stay.patient?.full_name ?? 'Bemor'}
+              </DialogTitle>
+            </DialogHeader>
+            <ChangeDoctorPanel
+              stayId={stay.id}
+              currentDoctorId={stay.doctor?.id ?? null}
+              currentDoctorName={stay.doctor?.full_name ?? null}
+              onDone={() => {
+                setShowChangeDoctor(false);
+                qc.invalidateQueries({ queryKey: ['inpatient-room-map'] });
+                qc.invalidateQueries({ queryKey: ['inpatient-stays'] });
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      </td>
+    </tr>
   );
 }
 
@@ -2584,6 +2589,7 @@ function StaysTable({
                 <th className="px-3 py-2.5">Shifokor</th>
                 <th className="px-3 py-2.5">Qabul</th>
                 {showStatus && <th className="px-3 py-2.5">Holat</th>}
+                {!showStatus && <th className="px-3 py-2.5 text-right">Balans</th>}
                 <th className="px-3 py-2.5">Izoh</th>
                 <th className="px-3 py-2.5" />
               </tr>
@@ -2638,6 +2644,17 @@ function StaysTable({
                         </Badge>
                       </td>
                     )}
+                    {!showStatus && (
+                      <td
+                        className={cn(
+                          'whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums',
+                          (s.balance_uzs ?? 0) < 0 && 'text-rose-700 dark:text-rose-400',
+                          (s.balance_uzs ?? 0) > 0 && 'text-emerald-700 dark:text-emerald-400',
+                        )}
+                      >
+                        {fmtUzs(s.balance_uzs ?? 0)}
+                      </td>
+                    )}
                     <td
                       className="text-muted-foreground max-w-[240px] truncate px-3 py-2.5 text-xs"
                       title={s.admission_reason ?? ''}
@@ -2668,29 +2685,23 @@ function InpatientCashierView() {
   const [encashOpen, setEncashOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [safePanelOpen, setSafePanelOpen] = useState(false);
+  const [settleOpen, setSettleOpen] = useState(false);
+  const period = usePeriod({ defaultPreset: 'today', prefix: 'k' });
+  const { data: ov } = useQuery({
+    queryKey: ['cashier', 'overview', 'inpatient', period.key],
+    queryFn: () => api.cashier.overview({ register: 'inpatient', ...period.params }),
+    enabled: period.ready,
+    refetchInterval: 30_000,
+  });
   const [kpiDetail, setKpiDetail] = useState<{
     metric: KpiMetric;
     from?: string;
     to?: string;
     label: string;
   } | null>(null);
-  const kNow = new Date();
-  const kToday = new Date(kNow.getFullYear(), kNow.getMonth(), kNow.getDate()).toISOString();
-  const kMonth = new Date(kNow.getFullYear(), kNow.getMonth(), 1).toISOString();
-  const kNowIso = kNow.toISOString();
-  const { data: kpis } = useQuery({
-    queryKey: ['cashier', 'kpis', 'inpatient'],
-    queryFn: () => api.cashier.kpis('inpatient'),
-    refetchInterval: 30_000,
-  });
   const { data: coh } = useQuery({
     queryKey: ['cashier', 'cash-on-hand', 'inpatient'],
     queryFn: () => api.cashier.cashOnHand('inpatient'),
-    refetchInterval: 30_000,
-  });
-  const { data: safe } = useQuery({
-    queryKey: ['cashier', 'safe-balance', 'inpatient'],
-    queryFn: () => api.cashier.safeBalance('inpatient'),
     refetchInterval: 30_000,
   });
   const { data: txs } = useQuery({
@@ -2708,63 +2719,102 @@ function InpatientCashierView() {
     patient?: { full_name?: string } | null;
   }>;
 
+  const ovPlace = (k: 'cash' | 'safe' | 'pending' | 'bank') =>
+    ov?.places.find((x) => x.place === k)?.closing ?? 0;
+
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <StatCard
-          label="Bugungi tushum"
-          value={`${fmtUzs(kpis?.today_total ?? 0)} so'm`}
-          icon={<CircleDollarSign className="h-4 w-4" />}
-          tone="success"
-          onClick={() =>
-            setKpiDetail({ metric: 'revenue', from: kToday, to: kNowIso, label: 'Bugun' })
-          }
-        />
-        <StatCard
-          label="Oylik tushum"
-          value={`${fmtUzs(kpis?.month_revenue ?? 0)} so'm`}
-          icon={<CircleDollarSign className="h-4 w-4" />}
-          tone="info"
-          onClick={() =>
-            setKpiDetail({ metric: 'revenue', from: kMonth, to: kNowIso, label: 'Joriy oy' })
-          }
-        />
-        <StatCard
-          label="Oylik sof foyda"
-          value={`${fmtUzs(kpis?.month_profit ?? 0)} so'm`}
-          icon={<CircleDollarSign className="h-4 w-4" />}
-          tone={(kpis?.month_profit ?? 0) >= 0 ? 'success' : 'danger'}
-          onClick={() =>
-            setKpiDetail({ metric: 'profit', from: kMonth, to: kNowIso, label: 'Joriy oy' })
-          }
-        />
-        <StatCard
-          label="Seyfga o'tmagan naqd"
-          value={`${fmtUzs(cashNotInSafe)} so'm`}
-          icon={<CircleDollarSign className="h-4 w-4" />}
-          tone={cashNotInSafe > 0 ? 'warning' : undefined}
-          onClick={() => setDrawerOpen(true)}
-        />
-        <StatCard
-          label="Seyfdagi pul"
-          value={`${fmtUzs(safe?.safe_balance_uzs ?? 0)} so'm`}
-          icon={<CircleDollarSign className="h-4 w-4" />}
-          tone="info"
-          onClick={() => setSafePanelOpen(true)}
+      {/* UX reja 4-5: Kassa sahifasi bilan bir xil kartalar va raqamlar (bir manba). */}
+      <div className="bg-card rounded-xl border px-3 py-2">
+        <PeriodPicker
+          period={period}
+          presets={['today', 'yesterday', 'week', 'month', 'cycle_current', 'custom']}
         />
       </div>
-
+      {ov && (
+        <>
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+            <KpiTile
+              label="Tushum"
+              value={fmtUzs(ov.current.revenue)}
+              delta={ov.delta_pct.revenue}
+              onClick={() =>
+                setKpiDetail({
+                  metric: 'revenue',
+                  from: new Date(`${period.from}T00:00:00+05:00`).toISOString(),
+                  to: new Date(`${period.to}T23:59:59+05:00`).toISOString(),
+                  label: period.label,
+                })
+              }
+            />
+            <KpiTile
+              label="Rasxot"
+              value={fmtUzs(ov.current.expenses)}
+              delta={ov.delta_pct.expenses}
+              invert
+            />
+            <KpiTile
+              label="Kassa foydasi"
+              value={fmtUzs(ov.current.cash_profit)}
+              delta={ov.delta_pct.cash_profit}
+              tone={ov.current.cash_profit >= 0 ? 'good' : 'bad'}
+              hint="tushum − rasxot − maosh"
+            />
+            <KpiTile
+              label="Hisoblangan foyda"
+              value={fmtUzs(ov.current.accrued_profit)}
+              delta={ov.delta_pct.accrued_profit}
+              hint="− hisoblangan ulush"
+            />
+          </div>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {ov.places.map((pl) => (
+              <PlaceCard
+                key={pl.place}
+                place={pl}
+                overview={ov}
+                actions={
+                  pl.place === 'cash' ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => setEncashOpen(true)}
+                    >
+                      Seyfga o‘tkazish
+                    </Button>
+                  ) : pl.place === 'safe' ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => setSafePanelOpen(true)}
+                    >
+                      Seyf harakati
+                    </Button>
+                  ) : pl.place === 'pending' ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => setSettleOpen(true)}
+                    >
+                      Bankka tushdi deb belgilash
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ))}
+          </div>
+        </>
+      )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" onClick={() => setEncashOpen(true)}>
-          Seyfga o'tkazish (inkasatsiya)
-        </Button>
-        <div className="flex flex-wrap gap-1.5">
-          {Object.entries(kpis?.by_payment_method_today_total ?? {}).map(([m, v]) => (
-            <Badge key={m} variant="secondary" className="text-xs">
-              {m === 'mixed' ? 'Aralash' : m}: {fmtUzs(v as number)}
-            </Badge>
-          ))}
-        </div>
+        <Link to="/cashier?reg=inpatient" className="text-primary text-sm hover:underline">
+          To‘liq statsionar kassasi (to‘lovlar, rasxotlar, Z-hisobot) →
+        </Link>
+        <span className="text-muted-foreground text-xs">
+          Seyfga o‘tmagan naqd: {fmtUzs(cashNotInSafe)}
+        </span>
       </div>
 
       <Card>
@@ -2814,7 +2864,17 @@ function InpatientCashierView() {
           register="inpatient"
           defaultAmount={cashNotInSafe > 0 ? cashNotInSafe : undefined}
           defaultDestination="Seyf"
+          availableCash={ov ? ovPlace('cash') : cashNotInSafe}
+          balances={ov ? { cash: ovPlace('cash'), safe: ovPlace('safe') } : undefined}
           onClose={() => setEncashOpen(false)}
+        />
+      )}
+      {settleOpen && (
+        <SettleBankDialog
+          register="inpatient"
+          pendingUzs={ovPlace('pending')}
+          balances={{ pending: ovPlace('pending'), bank: ovPlace('bank'), safe: ovPlace('safe') }}
+          onClose={() => setSettleOpen(false)}
         />
       )}
       {drawerOpen && (

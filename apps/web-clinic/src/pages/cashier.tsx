@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
@@ -155,7 +155,10 @@ async function exportCashierCsv(from: string, to: string, method: string, regist
 export function CashierPage() {
   const [tab, setTab] = useState<TabId>('transactions');
   // Registr — qaysi kassa: qabulxona (xizmatlar) yoki statsionar.
-  const [register, setRegister] = useState<'reception' | 'inpatient'>('reception');
+  const [sp] = useSearchParams();
+  const [register, setRegister] = useState<'reception' | 'inpatient'>(
+    sp.get('reg') === 'inpatient' ? 'inpatient' : 'reception',
+  );
   // Yagona davr tanlagich (UX 1-1): kartalar, davr natijasi va ro'yxat — bitta davr.
   const period = usePeriod({ defaultPreset: 'today' });
   const [method, setMethod] = useState<string>('all');
