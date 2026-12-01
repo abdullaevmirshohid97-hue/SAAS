@@ -62,7 +62,7 @@ type Tx = {
   register?: string | null;
 };
 
-export type RegistryFilter = 'all' | 'debtors' | 'inpatient';
+export type RegistryFilter = 'all' | 'debtors' | 'inpatient' | 'today' | 'no_phone';
 
 @Injectable()
 export class PatientRegistryService {
@@ -279,7 +279,7 @@ export class PatientRegistryService {
     let rows: Array<Record<string, unknown>> = [];
     let total = 0;
 
-    if (opts.filter === 'debtors' || opts.filter === 'inpatient') {
+    if (opts.filter === 'debtors' || opts.filter === 'inpatient' || opts.filter === 'today') {
       // 1) Tartiblangan bemor id'lari
       let orderedIds: string[] = [];
       if (opts.filter === 'debtors') {
@@ -289,6 +289,22 @@ export class PatientRegistryService {
           .in('clinic_id', scope)
           .lt('balance_uzs', 0)
           .order('balance_uzs', { ascending: true })
+          .limit(1000);
+        orderedIds = [
+          ...new Set(((data ?? []) as Array<{ patient_id: string }>).map((r) => r.patient_id)),
+        ];
+      } else if (opts.filter === 'today') {
+        // Bugun kelganlar (UX reja 6-3): bugungi cheklar — eng oxirgisi tepada.
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' });
+        const start = new Date(`${today}T00:00:00+05:00`).toISOString();
+        const { data } = await admin
+          .from('transactions')
+          .select('patient_id, created_at')
+          .in('clinic_id', scope)
+          .eq('is_void', false)
+          .not('patient_id', 'is', null)
+          .gte('created_at', start)
+          .order('created_at', { ascending: false })
           .limit(1000);
         orderedIds = [
           ...new Set(((data ?? []) as Array<{ patient_id: string }>).map((r) => r.patient_id)),
@@ -350,6 +366,8 @@ export class PatientRegistryService {
         if (digits.length >= 4) ors.push(`phone.ilike.%${digits.split('').join('%')}%`);
         if (safe) query = query.or(ors.join(','));
       }
+      // Telefoni yo'q bemorlar — "qayta keldi" tanib bo'lmaydi, to'ldirish kerak.
+      if (opts.filter === 'no_phone') query = query.or('phone.is.null,phone.eq.');
       const { data, count, error } = await query;
       if (error) throw new NotFoundException(error.message);
       rows = (data ?? []) as Array<Record<string, unknown>>;

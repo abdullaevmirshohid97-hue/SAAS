@@ -18,6 +18,13 @@ export default function PatientLayout() {
         }}
       />
       <Tabs.Screen
+        name="history"
+        options={{
+          title: 'Klinikam',
+          tabBarIcon: ({ color }) => <Feather name="clipboard" color={color} size={20} />,
+        }}
+      />
+      <Tabs.Screen
         name="clinics"
         options={{
           title: 'Klinikalar',

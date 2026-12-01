@@ -745,17 +745,22 @@ function PatientPicker({
 // ============================================================================
 // VOZVRAT DIALOG
 // ============================================================================
-function RefundDialog({
+export function RefundDialog({
   open,
   onOpenChange,
   balances,
+  initialPatient,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   balances?: { cash: number; safe: number; pending: number; bank: number };
+  /** Bemor kartasidan ochilganda — bemor oldindan tanlangan. */
+  initialPatient?: { id: string; full_name: string } | null;
 }) {
   const qc = useQueryClient();
-  const [patient, setPatient] = useState<{ id: string; full_name: string } | null>(null);
+  const [patient, setPatient] = useState<{ id: string; full_name: string } | null>(
+    initialPatient ?? null,
+  );
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [reason, setReason] = useState('');

@@ -18,6 +18,8 @@ import {
 
 import { api } from '@/lib/api';
 import { GENDER_LABEL, ageOf, fmtDay, fmtUzs } from '@/lib/patient-labels';
+import { DuplicatesPanel } from '@/components/patient/duplicates-panel';
+import { useAuth } from '@/providers/auth-provider';
 
 // =============================================================================
 // Bemorlar daftari — /patients
@@ -30,8 +32,10 @@ const PAGE_SIZE = 30;
 
 const FILTERS: Array<{ value: PatientRegistryFilter; label: string }> = [
   { value: 'all', label: 'Hammasi' },
+  { value: 'today', label: 'Bugun kelganlar' },
   { value: 'debtors', label: 'Qarzdorlar' },
   { value: 'inpatient', label: 'Statsionarda' },
+  { value: 'no_phone', label: 'Telefoni yo‘q' },
 ];
 
 export function PatientsPage() {
@@ -39,6 +43,10 @@ export function PatientsPage() {
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   const [filter, setFilter] = useState<PatientRegistryFilter>('all');
+  // Rahbar uchun: dublikat kartalarni ko'rib birlashtirish (UX reja 6-1).
+  const [showDup, setShowDup] = useState(false);
+  const { role } = useAuth();
+  const isAdmin = role === 'clinic_admin' || role === 'clinic_owner' || role === 'super_admin';
   const [page, setPage] = useState(1);
 
   useEffect(() => {
@@ -94,7 +102,19 @@ export function PatientsPage() {
             <span className="text-muted-foreground text-sm">
               {isFetching ? 'Yuklanmoqda…' : `${total.toLocaleString('uz-UZ')} ta bemor`}
             </span>
+            {isAdmin && (
+              <Button
+                size="sm"
+                variant={showDup ? 'default' : 'outline'}
+                className="ml-auto h-8"
+                onClick={() => setShowDup((v) => !v)}
+              >
+                Dublikat kartalar
+              </Button>
+            )}
           </div>
+
+          {showDup && isAdmin && <DuplicatesPanel />}
 
           <DataTable<PatientRegistryItem>
             isLoading={isLoading}

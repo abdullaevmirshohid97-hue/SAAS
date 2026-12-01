@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 
 import { usePatientAuth } from '../../src/providers/patient-auth-provider';
+import { startGoogleSignIn } from '../../src/lib/google-auth';
 
 export default function PatientLogin() {
   const router = useRouter();
@@ -56,8 +57,27 @@ export default function PatientLogin() {
         {step === 'phone' ? 'Telefon raqamingizni kiriting' : 'SMS kodni kiriting'}
       </Text>
 
+      {step === 'phone' && (
+        <View className="mt-8 gap-2">
+          <TouchableOpacity
+            className="h-12 flex-row items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white dark:border-gray-700 dark:bg-gray-900"
+            onPress={() =>
+              startGoogleSignIn('patient').catch((e) => Alert.alert('Xato', (e as Error).message))
+            }
+          >
+            <Feather name="log-in" size={18} color="#2563EB" />
+            <Text className="font-semibold text-gray-900 dark:text-white">Google bilan kirish</Text>
+          </TouchableOpacity>
+          <Text className="text-center text-xs text-gray-500">
+            Klinikada qabulxonaga aytgan Gmail manzilingizni tanlang — tashrif, chek va
+            tahlillaringiz avtomatik chiqadi.
+          </Text>
+          <Text className="mt-4 text-center text-xs text-gray-400">yoki telefon raqam orqali</Text>
+        </View>
+      )}
+
       {step === 'phone' ? (
-        <View className="mt-8 gap-3">
+        <View className="mt-4 gap-3">
           <TextInput
             className="h-12 rounded-lg border border-gray-300 px-3 text-base dark:border-gray-700 dark:text-white"
             placeholder="+998 90 123 45 67"

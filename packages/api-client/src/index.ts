@@ -26,6 +26,7 @@ export type {
   CashierPeriodTotals,
   CashierOverview,
   AnalyticsDoctorDetail,
+  PatientAppAccess,
   ClaryApiClientOptions,
   ClaryApiError,
   InpatientDebtor,
@@ -98,6 +99,7 @@ export type {
 export type {
   PatientHistory,
   PatientMatchResult,
+  PatientDuplicateGroup,
   PatientRegistryFilter,
   PatientRegistryItem,
   PatientStats,

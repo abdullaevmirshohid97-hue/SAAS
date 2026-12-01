@@ -56,6 +56,7 @@ export default function RootLayout() {
               <Stack.Screen name="(nurse)" />
               <Stack.Screen name="(patient-auth)" />
               <Stack.Screen name="(patient)" />
+              <Stack.Screen name="auth-callback" />
             </Stack>
           </PatientAuthProvider>
         </AuthProvider>

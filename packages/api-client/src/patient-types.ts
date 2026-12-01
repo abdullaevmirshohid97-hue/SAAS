@@ -25,7 +25,23 @@ export interface PatientRegistryItem {
   stats: PatientStats | null;
 }
 
-export type PatientRegistryFilter = 'all' | 'debtors' | 'inpatient';
+export type PatientRegistryFilter = 'all' | 'debtors' | 'inpatient' | 'today' | 'no_phone';
+
+export type PatientDuplicateGroup = {
+  key: string;
+  confidence: 'high' | 'medium' | 'low';
+  reason: string;
+  patients: Array<{
+    id: string;
+    full_name: string;
+    phone: string | null;
+    dob: string | null;
+    created_at: string;
+    visits: number;
+    last_visit_at: string | null;
+    debt_uzs: number;
+  }>;
+};
 
 export interface PatientMatchResult {
   patient: {

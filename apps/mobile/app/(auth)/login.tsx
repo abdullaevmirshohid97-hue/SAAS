@@ -3,6 +3,7 @@ import { View, Text, TextInput, TouchableOpacity, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import { supabase } from '../../src/lib/supabase';
+import { startGoogleSignIn } from '../../src/lib/google-auth';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -24,6 +25,15 @@ export default function LoginScreen() {
       <Text className="mt-1 text-gray-500">Klinika boshqaruvi</Text>
 
       <View className="mt-8 gap-3">
+        <TouchableOpacity
+          className="h-12 items-center justify-center rounded-lg border border-gray-300 bg-white dark:border-gray-700 dark:bg-gray-900"
+          onPress={() =>
+            startGoogleSignIn('staff').catch((e) => Alert.alert('Xato', (e as Error).message))
+          }
+        >
+          <Text className="font-semibold text-gray-900 dark:text-white">Google bilan kirish</Text>
+        </TouchableOpacity>
+        <Text className="text-center text-xs text-gray-400">yoki email va parol</Text>
         <TextInput
           className="h-12 rounded-lg border border-gray-300 px-3 dark:border-gray-700 dark:text-white"
           placeholder="Email"

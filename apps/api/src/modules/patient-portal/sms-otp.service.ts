@@ -219,6 +219,92 @@ export class SmsOtpService {
     };
   }
 
+  /**
+   * Google orqali kirish (UX reja 6-4/6-5, "Google yetarli" — 2026-12-02).
+   * Ilova Supabase Google OAuth bilan sessiya oladi va shu tokenni yuboradi
+   * (guard tekshiradi, userId = auth.users.id). Bu yerda:
+   *   • portal_users yozuvi (id = auth user) yaratiladi/yangilanadi;
+   *   • qabulxona shu Gmail uchun yaratgan bog'lanishlar (portal_patient_links)
+   *     shu akkauntga ulanadi;
+   *   • OTP bilan bir xil 30 kunlik portal tokeni qaytadi.
+   */
+  async googleSession(userId: string) {
+    const admin = this.supabase.admin();
+    const { data: au, error: auErr } = await admin.auth.admin.getUserById(userId);
+    if (auErr || !au?.user) throw new UnauthorizedException('Sessiya topilmadi');
+    const email = (au.user.email ?? '').trim().toLowerCase();
+    if (!email) throw new BadRequestException('Google akkauntida email yo‘q');
+    const meta = (au.user.user_metadata ?? {}) as Record<string, unknown>;
+    const fullName = String(meta.full_name ?? meta.name ?? email.split('@')[0] ?? 'Bemor');
+    const avatar =
+      typeof meta.avatar_url === 'string'
+        ? meta.avatar_url
+        : typeof meta.picture === 'string'
+          ? meta.picture
+          : null;
+    const now = new Date().toISOString();
+
+    const { data: existing } = await admin
+      .from('portal_users')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
+    let user = existing as {
+      id: string;
+      phone: string | null;
+      full_name: string;
+      is_suspended?: boolean;
+    } | null;
+    if (!user) {
+      const { data: created, error: cErr } = await admin
+        .from('portal_users')
+        .insert({
+          id: userId,
+          email,
+          full_name: fullName,
+          avatar_url: avatar,
+          last_sign_in_at: now,
+        })
+        .select('*')
+        .single();
+      if (cErr) throw new BadRequestException(cErr.message);
+      user = created as typeof user;
+    } else {
+      await admin
+        .from('portal_users')
+        .update({ email, last_sign_in_at: now, ...(avatar ? { avatar_url: avatar } : {}) })
+        .eq('id', userId);
+    }
+    if (user?.is_suspended) throw new UnauthorizedException('Akkaunt bloklangan');
+
+    // Qabulxona bergan bog'lanishlarni shu akkauntga ulash (migratsiyasiz baza — jim).
+    const { data: claimed } = await admin
+      .from('portal_patient_links')
+      .update({ portal_user_id: userId, claimed_at: now })
+      .eq('email', email)
+      .is('revoked_at', null)
+      .is('portal_user_id', null)
+      .select('id');
+
+    const token = await this.jwt.signAsync(
+      { sub: userId, role: 'authenticated', aud: 'authenticated', portal_user: true, email },
+      { expiresIn: '30d' },
+    );
+    return {
+      access_token: token,
+      token_type: 'Bearer',
+      expires_in_sec: 30 * 24 * 3600,
+      claimed: (claimed ?? []).length,
+      user: {
+        id: userId,
+        phone: user?.phone ?? null,
+        email,
+        full_name: user?.full_name ?? fullName,
+        is_verified: true,
+      },
+    };
+  }
+
   // -------------------------------------------------------- Eskiz internals
   private async getEskizToken(): Promise<string> {
     if (this.tokenCache && this.tokenCache.expires_at > Date.now()) {

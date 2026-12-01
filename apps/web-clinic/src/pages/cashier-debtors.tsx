@@ -283,7 +283,7 @@ function DebtPaymentsHistory({ clinicName }: { clinicName: string }) {
 }
 
 // ─── Qarz to'lash dialogi ────────────────────────────────────────────────────
-function DebtPaymentDialog({
+export function DebtPaymentDialog({
   debtor,
   clinicName,
   onClose,

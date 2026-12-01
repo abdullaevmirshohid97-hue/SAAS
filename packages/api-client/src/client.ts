@@ -51,6 +51,7 @@ import type {
 import type {
   PatientHistory,
   PatientMatchResult,
+  PatientDuplicateGroup,
   PatientRegistryFilter,
   PatientRegistryItem,
   PatientStats,
@@ -749,6 +750,16 @@ export type MoneyPeriodTotals = {
   profit_with_pharmacy: number;
 };
 
+export type PatientAppAccess = {
+  email: string;
+  /** pending — bemor hali Google bilan kirmagan; active — ulangan. */
+  status: 'pending' | 'active';
+  created_at: string;
+  claimed_at: string | null;
+  last_sign_in_at: string | null;
+  clinic_slug: string | null;
+} | null;
+
 export type AnalyticsDoctorDetail = {
   range: { from: string; to: string };
   cmp: { from: string; to: string };
@@ -1209,6 +1220,23 @@ export class ClaryApiClient {
     resetLoginPassword: (id: string, password: string) =>
       this.patch<{ id: string }>(`/api/v1/patients/${id}/login/password`, { password }),
     deleteLogin: (id: string) => this.delete<{ ok: boolean }>(`/api/v1/patients/${id}/login`),
+    /** Dublikat kartalar (ismi bir xil) — ishonch darajasi bilan. Faqat rahbariyat. */
+    duplicates: () =>
+      this.get<{ total_groups: number; groups: PatientDuplicateGroup[] }>(
+        '/api/v1/patients/duplicates',
+      ),
+    /** drop kartasidagi hamma yozuv keep ga ko'chadi, drop o'chiriladi. */
+    merge: (keep_id: string, drop_id: string) =>
+      this.post<{ ok: boolean; moved: Record<string, number | 'conflict'> }>(
+        '/api/v1/patients/merge',
+        { keep_id, drop_id },
+      ),
+    /** Bemor ilovasi (Google / Gmail) — qabulxona bog'laydi. null — hali yo'q. */
+    getAppAccess: (id: string) => this.get<PatientAppAccess>(`/api/v1/patients/${id}/app-access`),
+    setAppAccess: (id: string, email: string) =>
+      this.post<PatientAppAccess>(`/api/v1/patients/${id}/app-access`, { email }),
+    revokeAppAccess: (id: string) =>
+      this.delete<{ ok: boolean }>(`/api/v1/patients/${id}/app-access`),
     timeline: (id: string) =>
       this.get<{
         patient: {

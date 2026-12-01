@@ -225,6 +225,23 @@ export class PatientPortalController {
     return this.svc.getProfileAnalytics(user.clinicId as string);
   }
 
+  // ── Google orqali kirish (Supabase sessiya tokeni bilan) ─────────────────
+  @UseGuards(JwtAuthGuard)
+  @AllowWithoutClinic()
+  @Post('auth/google')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  googleSession(@CurrentUser() user: AuthCtx) {
+    return this.otp.googleSession(user.userId);
+  }
+
+  // ── "Mening klinikam": tashriflar, cheklar, to'lovlar, statsionar ────────
+  @UseGuards(JwtAuthGuard)
+  @AllowWithoutClinic()
+  @Get('my-history')
+  myHistory(@CurrentUser() user: AuthCtx) {
+    return this.svc.myHistory(user.userId);
+  }
+
   // ── Auth-required: Medical records (tashxis + analizlar) ──────────────────
 
   @UseGuards(JwtAuthGuard)

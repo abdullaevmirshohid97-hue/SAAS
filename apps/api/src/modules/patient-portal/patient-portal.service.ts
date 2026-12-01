@@ -510,23 +510,247 @@ export class PatientPortalService {
   // ── M4: Davolanish holati ────────────────────────────────────────────────
   // Bemor telefoni orqali qaysi klinikada ro'yxatda ekani + statsionarda yotgan
   // bo'lsa xona/qavat ma'lumoti. Mobil bosh ekrandagi "davolanyapsiz" kartasi.
-  async treatmentStatus(portalUserId: string) {
+  /**
+   * Portal foydalanuvchisining klinika bemor yozuvlari (UX reja 6-5):
+   *   1) qabulxona Gmail bilan ANIQ bog'laganlari (portal_patient_links);
+   *   2) eski usul — telefonning oxirgi 9 raqami (aniq bog'lanmagan yozuvlar).
+   * Migratsiya 20261202000002 qo'llanmagan bo'lsa — faqat (2).
+   */
+  async resolvePatients(
+    portalUserId: string,
+  ): Promise<
+    Array<{
+      id: string;
+      full_name: string;
+      clinic_id: string;
+      dob: string | null;
+      gender: string | null;
+      linked: boolean;
+    }>
+  > {
     const admin = this.supabase.admin();
     const { data: pu } = await admin
       .from('portal_users')
       .select('phone')
       .eq('id', portalUserId)
       .maybeSingle();
-    const last9 = (pu?.phone ?? '').replace(/\D/g, '').slice(-9);
-    if (last9.length < 9) return { treatments: [] };
+    type Pt = {
+      id: string;
+      full_name: string;
+      clinic_id: string;
+      dob: string | null;
+      gender: string | null;
+    };
+    const out = new Map<string, Pt & { linked: boolean }>();
+    const { data: links, error: lErr } = await admin
+      .from('portal_patient_links')
+      .select('patient_id')
+      .eq('portal_user_id', portalUserId)
+      .is('revoked_at', null);
+    const linkedIds = lErr
+      ? []
+      : ((links ?? []) as Array<{ patient_id: string }>).map((l) => l.patient_id);
+    if (linkedIds.length > 0) {
+      const { data } = await admin
+        .from('patients')
+        .select('id, full_name, clinic_id, dob, gender')
+        .in('id', linkedIds)
+        .is('deleted_at', null);
+      for (const x of (data ?? []) as Pt[]) out.set(x.id, { ...x, linked: true });
+    }
+    const last9 = ((pu as { phone?: string | null } | null)?.phone ?? '')
+      .replace(/\D/g, '')
+      .slice(-9);
+    if (last9.length === 9) {
+      const { data } = await admin
+        .from('patients')
+        .select('id, full_name, clinic_id, dob, gender')
+        .filter('phone', 'not.is', null)
+        .ilike('phone', `%${last9}`)
+        .is('deleted_at', null);
+      for (const x of (data ?? []) as Pt[])
+        if (!out.has(x.id)) out.set(x.id, { ...x, linked: false });
+    }
+    return [...out.values()];
+  }
 
-    const { data: patients } = await admin
-      .from('patients')
-      .select('id, clinic_id, full_name')
-      .filter('phone', 'not.is', null)
-      .ilike('phone', `%${last9}`)
-      .is('deleted_at', null);
-    const pts = (patients ?? []) as Array<{ id: string; clinic_id: string; full_name: string }>;
+  /**
+   * "Mening klinikam" (UX reja 6-5/6-6): bog'langan har bemor yozuvi bo'yicha
+   * tashrif kunlari, qaysi xizmat va shifokor, cheklar (QR chek havolasi bilan),
+   * to'lovlar va balans (qarz/depozit), statsionar yotishlar.
+   */
+  async myHistory(portalUserId: string) {
+    const admin = this.supabase.admin();
+    const pts = await this.resolvePatients(portalUserId);
+    if (pts.length === 0) return { patients: [] };
+    const ids = pts.map((p) => p.id);
+    const clinicIds = [...new Set(pts.map((p) => p.clinic_id))];
+
+    const [{ data: clinics }, { data: appts }, { data: txs }, { data: stays }, { data: balances }] =
+      await Promise.all([
+        admin
+          .from('clinics')
+          .select('id, name, slug, logo_url, phone, address')
+          .in('id', clinicIds),
+        admin
+          .from('appointments')
+          .select(
+            'id, patient_id, clinic_id, scheduled_at, status, service_name_snapshot, doctor_id',
+          )
+          .in('patient_id', ids)
+          .order('scheduled_at', { ascending: false })
+          .limit(300),
+        admin
+          .from('transactions')
+          .select(
+            'id, patient_id, clinic_id, created_at, kind, amount_uzs, payment_method, public_token, is_void, doctor_id, items:transaction_items(service_name_snapshot, quantity, final_amount_uzs)',
+          )
+          .in('patient_id', ids)
+          .eq('is_void', false)
+          .order('created_at', { ascending: false })
+          .limit(300),
+        admin
+          .from('inpatient_stays')
+          .select(
+            'id, patient_id, clinic_id, admitted_at, discharged_at, status, room:rooms(number)',
+          )
+          .in('patient_id', ids)
+          .order('admitted_at', { ascending: false })
+          .limit(50),
+        admin.from('patient_balance').select('patient_id, balance_uzs').in('patient_id', ids),
+      ]);
+
+    type Appt = {
+      id: string;
+      patient_id: string;
+      clinic_id: string;
+      scheduled_at: string;
+      status: string;
+      service_name_snapshot: string | null;
+      doctor_id: string | null;
+    };
+    type Tx = {
+      id: string;
+      patient_id: string;
+      clinic_id: string;
+      created_at: string;
+      kind: string;
+      amount_uzs: number;
+      payment_method: string | null;
+      public_token: string | null;
+      doctor_id: string | null;
+      items: Array<{
+        service_name_snapshot: string | null;
+        quantity: number | null;
+        final_amount_uzs: number | null;
+      }> | null;
+    };
+    const doctorIds = [
+      ...new Set(
+        [
+          ...((appts ?? []) as Appt[]).map((a) => a.doctor_id),
+          ...((txs ?? []) as Tx[]).map((t) => t.doctor_id),
+        ].filter(Boolean) as string[],
+      ),
+    ];
+    const docName = new Map<string, string>();
+    if (doctorIds.length) {
+      const { data: docs } = await admin
+        .from('profiles')
+        .select('id, full_name')
+        .in('id', doctorIds);
+      for (const d of (docs ?? []) as Array<{ id: string; full_name: string }>)
+        docName.set(d.id, d.full_name);
+    }
+    const clinicById = new Map(
+      (
+        (clinics ?? []) as Array<{
+          id: string;
+          name: string;
+          slug: string;
+          logo_url: string | null;
+          phone: string | null;
+          address: string | null;
+        }>
+      ).map((c) => [c.id, c]),
+    );
+    const balanceBy = new Map(
+      ((balances ?? []) as Array<{ patient_id: string; balance_uzs: number }>).map((b) => [
+        b.patient_id,
+        Number(b.balance_uzs ?? 0),
+      ]),
+    );
+    const receiptBase = process.env.PATIENT_PORTAL_URL ?? 'https://patient.clary.uz';
+
+    return {
+      patients: pts.map((p) => {
+        const a = ((appts ?? []) as Appt[]).filter((x) => x.patient_id === p.id);
+        const t = ((txs ?? []) as Tx[]).filter((x) => x.patient_id === p.id);
+        const st = (
+          (stays ?? []) as Array<{
+            id: string;
+            patient_id: string;
+            admitted_at: string;
+            discharged_at: string | null;
+            status: string;
+            room: { number: string } | { number: string }[] | null;
+          }>
+        ).filter((x) => x.patient_id === p.id);
+        const paid = t
+          .filter((x) => x.kind === 'payment')
+          .reduce((s, x) => s + Number(x.amount_uzs ?? 0), 0);
+        const refunded = t
+          .filter((x) => x.kind === 'refund')
+          .reduce((s, x) => s + Math.abs(Number(x.amount_uzs ?? 0)), 0);
+        const visitDays = new Set(
+          a.map((x) => (x.scheduled_at ?? '').slice(0, 10)).filter(Boolean),
+        );
+        return {
+          id: p.id,
+          full_name: p.full_name,
+          linked: p.linked,
+          clinic: clinicById.get(p.clinic_id) ?? null,
+          balance_uzs: balanceBy.get(p.id) ?? 0,
+          summary: {
+            visits: visitDays.size,
+            services: a.length,
+            paid_uzs: paid,
+            refunded_uzs: refunded,
+            stays: st.length,
+            last_visit_at: a[0]?.scheduled_at ?? null,
+          },
+          visits: a.slice(0, 100).map((x) => ({
+            id: x.id,
+            at: x.scheduled_at,
+            status: x.status,
+            service: x.service_name_snapshot,
+            doctor: x.doctor_id ? (docName.get(x.doctor_id) ?? null) : null,
+          })),
+          payments: t.slice(0, 100).map((x) => ({
+            id: x.id,
+            at: x.created_at,
+            kind: x.kind,
+            amount_uzs: Number(x.amount_uzs ?? 0),
+            method: x.payment_method,
+            doctor: x.doctor_id ? (docName.get(x.doctor_id) ?? null) : null,
+            services: (x.items ?? []).map((i) => i.service_name_snapshot ?? '—'),
+            receipt_url: x.public_token ? `${receiptBase}/t/${x.public_token}` : null,
+          })),
+          stays: st.map((x) => ({
+            id: x.id,
+            admitted_at: x.admitted_at,
+            discharged_at: x.discharged_at,
+            status: x.status,
+            room: (Array.isArray(x.room) ? x.room[0]?.number : x.room?.number) ?? null,
+          })),
+        };
+      }),
+    };
+  }
+
+  async treatmentStatus(portalUserId: string) {
+    const admin = this.supabase.admin();
+    const pts = await this.resolvePatients(portalUserId);
     if (pts.length === 0) return { treatments: [] };
 
     const clinicIds = [...new Set(pts.map((p) => p.clinic_id))];
@@ -614,13 +838,8 @@ export class PatientPortalService {
   // mobil hamshira oqimi va qabulxona kartasi shu jadvalni o'qiydi).
   async inpatientNurseCall(portalUserId: string, stayId: string, note?: string) {
     const admin = this.supabase.admin();
-    const { data: pu } = await admin
-      .from('portal_users')
-      .select('phone, full_name')
-      .eq('id', portalUserId)
-      .maybeSingle();
-    const last9 = (pu?.phone ?? '').replace(/\D/g, '').slice(-9);
-    if (last9.length < 9) throw new BadRequestException('Telefon aniqlanmadi');
+    const mine = new Set((await this.resolvePatients(portalUserId)).map((p) => p.id));
+    if (mine.size === 0) throw new BadRequestException('Bemor yozuvi topilmadi');
 
     // Xavfsizlik: stay haqiqatan shu telefonli bemorga tegishli bo'lishi shart.
     const { data: stay } = await admin
@@ -646,8 +865,7 @@ export class PatientPortalService {
         | null;
     };
     const patient = Array.isArray(st.patient) ? (st.patient[0] ?? null) : st.patient;
-    const patPhone9 = (patient?.phone ?? '').replace(/\D/g, '').slice(-9);
-    if (patPhone9 !== last9) throw new ForbiddenException('Bu yozuv sizga tegishli emas');
+    if (!mine.has(st.patient_id)) throw new ForbiddenException('Bu yozuv sizga tegishli emas');
 
     // Anti-spam: oxirgi 2 daqiqada ochiq chaqiruv bo'lsa qaytadan yaratmaymiz.
     const twoMinAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
@@ -687,34 +905,7 @@ export class PatientPortalService {
   // va shifokor qo'ygan tashxis, retsept, laborator/instrumental natijalarni qaytaradi.
   async getMedicalRecords(portalUserId: string) {
     const admin = this.supabase.admin();
-
-    const { data: pu } = await admin
-      .from('portal_users')
-      .select('phone')
-      .eq('id', portalUserId)
-      .maybeSingle();
-    if (!pu?.phone)
-      return { patients: [], diagnoses: [], labs: [], diagnostics: [], prescriptions: [] };
-
-    const last9 = pu.phone.replace(/\D/g, '').slice(-9);
-    if (last9.length < 9)
-      return { patients: [], diagnoses: [], labs: [], diagnostics: [], prescriptions: [] };
-
-    // Telefon oxirgi 9 raqami bo'yicha mos bemor yozuvlari (turli klinikalarda bo'lishi mumkin)
-    const { data: patients } = await admin
-      .from('patients')
-      .select('id, full_name, clinic_id, dob, gender')
-      .filter('phone', 'not.is', null)
-      .ilike('phone', `%${last9}`)
-      .is('deleted_at', null);
-
-    const pts = (patients ?? []) as Array<{
-      id: string;
-      full_name: string;
-      clinic_id: string;
-      dob: string | null;
-      gender: string | null;
-    }>;
+    const pts = await this.resolvePatients(portalUserId);
     if (pts.length === 0)
       return { patients: [], diagnoses: [], labs: [], diagnostics: [], prescriptions: [] };
 

@@ -12,7 +12,7 @@ export const PATIENT_TOKEN_KEY = 'clary.patient.token';
  * Dev'da localhost; Android emulyatorda `localhost` telefonning o'zi bo'lgani
  * uchun `10.0.2.2` ga almashtiriladi.
  */
-function resolveBaseUrl(): string {
+export function resolveBaseUrl(): string {
   // C1 — XAVFSIZ DEFAULT: ilgari default http://localhost:4000 edi — env'siz
   // production APK server topolmay qolardi.
   const fallback = __DEV__ ? 'http://localhost:4000' : 'https://api.clary.uz';

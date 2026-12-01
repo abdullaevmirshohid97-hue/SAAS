@@ -23,6 +23,8 @@ import { Roles } from '../../common/decorators/roles.decorator';
 
 import { PatientsService } from './patients.service';
 import { PatientRegistryService, type RegistryFilter } from './patient-registry.service';
+import { PatientAppAccessService } from './patient-app-access.service';
+import { PatientMergeService } from './patient-merge.service';
 
 const PatientFieldsSchema = z.object({
   // .trim() MAJBURIY: aks holda faqat probeldan iborat ism (" ") .min() dan
@@ -72,7 +74,65 @@ export class PatientsController {
   constructor(
     private readonly svc: PatientsService,
     private readonly registry: PatientRegistryService,
+    private readonly appAccess: PatientAppAccessService,
+    private readonly merger: PatientMergeService,
   ) {}
+
+  // --- Dublikat kartalar va birlashtirish (UX reja 6-1) — faqat rahbariyat ---
+  @Get('duplicates')
+  @Roles('clinic_admin', 'clinic_owner')
+  duplicates(@CurrentUser() u: { clinicId: string | null }) {
+    if (!u.clinicId) throw new ForbiddenException();
+    return this.merger.duplicates(u.clinicId);
+  }
+
+  @Post('merge')
+  @Roles('clinic_admin', 'clinic_owner')
+  @Audit({ action: 'patient.merged', resourceType: 'patients' })
+  merge(
+    @CurrentUser() u: { clinicId: string | null; userId: string | null },
+    @Body() body: unknown,
+  ) {
+    if (!u.clinicId || !u.userId) throw new ForbiddenException();
+    const { keep_id, drop_id } = z
+      .object({ keep_id: z.string().uuid(), drop_id: z.string().uuid() })
+      .parse(body);
+    return this.merger.merge(u.clinicId, u.userId, keep_id, drop_id);
+  }
+
+  // --- Bemor ilovasi akkaunti (Google / Gmail) — UX reja 6-4 ---
+  @Get(':id/app-access')
+  getAppAccess(
+    @CurrentUser() u: { clinicId: string | null },
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    if (!u.clinicId) throw new ForbiddenException();
+    return this.appAccess.get(u.clinicId, id);
+  }
+
+  @Post(':id/app-access')
+  @Roles('clinic_admin', 'clinic_owner', 'receptionist', 'cashier', 'doctor')
+  @Audit({ action: 'patient.app_access.set', resourceType: 'patients' })
+  setAppAccess(
+    @CurrentUser() u: { clinicId: string | null; userId: string | null },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    if (!u.clinicId || !u.userId) throw new ForbiddenException();
+    const { email } = z.object({ email: z.string().trim().email().max(200) }).parse(body);
+    return this.appAccess.set(u.clinicId, u.userId, id, email);
+  }
+
+  @Delete(':id/app-access')
+  @Roles('clinic_admin', 'clinic_owner', 'receptionist', 'cashier')
+  @Audit({ action: 'patient.app_access.revoke', resourceType: 'patients' })
+  revokeAppAccess(
+    @CurrentUser() u: { clinicId: string | null; userId: string | null },
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    if (!u.clinicId || !u.userId) throw new ForbiddenException();
+    return this.appAccess.revoke(u.clinicId, u.userId, id);
+  }
 
   @Get()
   list(
@@ -97,7 +157,11 @@ export class PatientsController {
     @Query('filter') filter?: string,
   ) {
     if (!u.clinicId) throw new ForbiddenException();
-    const f: RegistryFilter = filter === 'debtors' || filter === 'inpatient' ? filter : 'all';
+    const f: RegistryFilter = (['debtors', 'inpatient', 'today', 'no_phone'] as const).includes(
+      filter as never,
+    )
+      ? (filter as RegistryFilter)
+      : 'all';
     return this.registry.registry(u.clinicId, { q, filter: f, page, pageSize });
   }
 
