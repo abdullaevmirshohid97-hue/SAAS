@@ -2,7 +2,7 @@
   "expo": {
     "name": "Clary",
     "slug": "clary",
-    "version": "2.1.0",
+    "version": "2.1.1",
     "scheme": "clary",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -27,7 +27,7 @@
         "backgroundColor": "#18181b"
       },
       "package": "uz.clary.mobile",
-      "versionCode": 210,
+      "versionCode": 211,
       "permissions": [
         "USE_BIOMETRIC",
         "USE_FINGERPRINT",
