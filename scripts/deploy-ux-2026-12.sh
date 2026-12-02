@@ -196,29 +196,11 @@ log "Kod deploy qilinmoqda (api + web-clinic + web-admin + landing)"
 bash "$REPO/scripts/deploy.sh" all
 
 # --- Caddy: Android APK (/download/*.apk) ---------------------------------------
-if [ "$NO_CADDY" = false ] && [ -f /etc/caddy/Caddyfile ]; then
+# Alohida skript: qaysi konfiguratsiya ishlayotganini o'zi topadi, @clary_dl dan
+# oldin blok qo'shadi, validate qiladi, xato bo'lsa zaxiradan qaytaradi.
+if [ "$NO_CADDY" = false ]; then
   log "Caddy: /download/*.apk qoidasi"
-  if grep -qF '/download/*.apk' /etc/caddy/Caddyfile; then
-    ok "Qoida allaqachon bor"
-  elif grep -qE '^[[:space:]]*@clary_dl path /download/\*\.exe' /etc/caddy/Caddyfile; then
-    BK="/etc/caddy/Caddyfile.bak-$(date +%Y%m%d-%H%M%S)"
-    cp /etc/caddy/Caddyfile "$BK"
-    sed -i -E 's#^([[:space:]]*@clary_dl path /download/\*\.exe.*)$#\1 /download/*.apk#' /etc/caddy/Caddyfile
-    if caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
-      if caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || systemctl reload caddy >/dev/null 2>&1; then
-        ok "Qo'shildi va Caddy qayta o'qidi (zaxira: $BK)"
-      else
-        warn "Caddyfile yangilandi, lekin reload bo'lmadi. Kechqurun qo'lda: systemctl restart caddy"
-        warn "(shu VPS dagi boshqa saytlar ham bir necha soniya to'xtaydi)"
-      fi
-    else
-      cp "$BK" /etc/caddy/Caddyfile
-      warn "Caddyfile tekshiruvdan o'tmadi — eski holatga qaytarildi. APK havolasi hali ishlamaydi."
-    fi
-  else
-    warn "/etc/caddy/Caddyfile da @clary_dl qatori topilmadi — APK qoidasini qo'lda qo'shing"
-    warn "(namuna: infra/caddy/Caddyfile)"
-  fi
+  bash "$REPO/scripts/caddy-apk-rule.sh"     || warn "APK qoidasi qo'llanmadi — yuqoridagi xabarni ko'ring (bash scripts/caddy-apk-rule.sh --restart)"
 fi
 
 log "Endpointlar tekshirilmoqda"
