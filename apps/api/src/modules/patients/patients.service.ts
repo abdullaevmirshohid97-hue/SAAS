@@ -166,7 +166,12 @@ export class PatientsService {
         .limit(100),
       admin
         .from('service_referrals')
-        .select('id, kind, status, service_name_snapshot, notes, created_at')
+        // Ustunlar: referral_kind (kind EMAS), nomi yo'q — yo'nalish/ko'rsatma ishlatiladi.
+        // Ilgari 'kind, service_name_snapshot' so'ralib, so'rov har doim 400 qaytarardi
+        // va bemor tarixida yo'llanmalar umuman chiqmasdi.
+        .select(
+          'id, kind:referral_kind, status, service_name_snapshot:target_specialty, clinical_indication, notes, created_at',
+        )
         .in('clinic_id', scope)
         .eq('patient_id', patientId)
         .order('created_at', { ascending: false })
@@ -401,7 +406,10 @@ export class PatientsService {
         id: `ref-${r.id}`,
         type: 'referral',
         date: r.created_at as string,
-        title: (r.service_name_snapshot as string) || "Yo'naltirish",
+        title:
+          (r.service_name_snapshot as string) ||
+          (r.clinical_indication as string) ||
+          "Yo'naltirish",
         status: r.status as string,
         ref_id: r.id as string,
         module: 'reception',
