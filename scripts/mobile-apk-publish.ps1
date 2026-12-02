@@ -54,8 +54,19 @@ $scp = Get-Command scp -ErrorAction SilentlyContinue
 if (-not $ssh -or -not $scp) { Fail 'OpenSSH Client (ssh/scp) topilmadi' }
 
 Step "${User}@${Server}:$RemoteDir ga yuklanmoqda (root paroli so'raladi)"
-& $scp.Source -q $Apk "${User}@${Server}:/tmp/Clary-$stamp.apk"
-if ($LASTEXITCODE -ne 0) { Fail "scp xato (kod $LASTEXITCODE)" }
+# Windows OpenSSH 9.x scp standart holatda SFTP protokolidan foydalanadi. Serverda
+# sftp quyi tizimi ishlamasa parol to'g'ri bo'lsa ham "Connection closed" (kod 255)
+# bilan uziladi. -O = eski SCP protokoli (ssh orqali, sftp shart emas).
+$sshOpts = @('-o', 'ServerAliveInterval=15', '-o', 'ConnectTimeout=20')
+& $scp.Source -O @sshOpts $Apk "${User}@${Server}:/tmp/Clary-$stamp.apk"
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "   scp -O bo'lmadi (kod $LASTEXITCODE) - SFTP rejimida qayta urinilmoqda (parol yana so'raladi)" -ForegroundColor Yellow
+  & $scp.Source @sshOpts $Apk "${User}@${Server}:/tmp/Clary-$stamp.apk"
+  if ($LASTEXITCODE -ne 0) {
+    Fail ("scp xato (kod $LASTEXITCODE). Parol noto'g'ri bo'lsa 'Permission denied' chiqadi; " +
+      "'Connection closed' bo'lsa server SSH ni vaqtincha bloklagan bo'lishi mumkin (fail2ban) - 5-10 daqiqadan keyin qayta urining.")
+  }
+}
 $remote = "set -e; mkdir -p $RemoteDir; mv /tmp/Clary-$stamp.apk $RemoteDir/Clary-$stamp.apk; " +
   "cp -f $RemoteDir/Clary-$stamp.apk $RemoteDir/Clary.apk; chmod 644 $RemoteDir/Clary*.apk; " +
   "ls -la $RemoteDir/Clary.apk; curl -sI https://clary.uz/download/Clary.apk | head -5"
