@@ -13,11 +13,11 @@
 
   Kerak: JDK 17, Android SDK (ANDROID_HOME), NDK (26+), imzo kaliti (.properties:
   storeFile/storePassword/keyAlias/keyPassword). Standart: D:\1997\clary-mobile-android.properties,
-  u bo'lmasa Sklad kaliti (D:\1997\clary-sklad-android.properties) — bitta tuzuvchi kaliti.
+  u bo'lmasa Sklad kaliti (D:\1997\clary-sklad-android.properties) - bitta tuzuvchi kaliti.
   DIQQAT: EAS orqali o'rnatilgan eski Clary ilovasi boshqa kalit bilan imzolangan bo'lishi
-  mumkin — u holda telefonda avval eskisini o'chirib, keyin o'rnatiladi (bir marta).
+  mumkin - u holda telefonda avval eskisini o'chirib, keyin o'rnatiladi (bir marta).
 
-  Muhit (EXPO_PUBLIC_*) eas.json "preview" profilidan olinadi — prod API va Supabase.
+  Muhit (EXPO_PUBLIC_*) eas.json "preview" profilidan olinadi - prod API va Supabase.
 #>
 param(
   [switch]$Upload,
@@ -42,7 +42,7 @@ if (-not $KeyProps) {
   if (Test-Path $own) { $KeyProps = $own }
   elseif (Test-Path $sklad) {
     $KeyProps = $sklad
-    Write-Host "   Imzo: Sklad kaliti ishlatiladi ($sklad) — alohida kalit kerak bo'lsa $own yarating" -ForegroundColor DarkGray
+    Write-Host "   Imzo: Sklad kaliti ishlatiladi ($sklad) - alohida kalit kerak bo'lsa $own yarating" -ForegroundColor DarkGray
   } else { Fail "Imzo sozlamasi topilmadi: $own (yoki $sklad)" }
 }
 
