@@ -95,6 +95,12 @@ const ClinicSettingsSchema = z.object({
   // barcha kutayotgan/chaqirilgan navbatlarni bitta bosishda o'tkazib yuboradi.
   // Default: o'chiq (undefined = false) — ommaviy amal bo'lgani uchun.
   queue_skip_all_enabled: z.boolean().optional(),
+  // Klinika standart ko'rinishi (UX reja 8-4): "v2:<rejim>:<mavzu>" —
+  // xodim o'zi tanlamagan bo'lsa shu qo'llanadi.
+  default_theme: z
+    .string()
+    .regex(/^v2:(system|light|dark|ice):(default|sepia|tea|night|warm|contrast)$/)
+    .optional(),
   // Qabulxonadagi qizil "Statsionarga qabul" tugmasi (F1) va bo'limlar:
   // bo'lim → bo'sh xonalar → bemor. Bo'limlar bo'sh = barcha xonalar bitta
   // guruhda. Default (undefined): tugma yoqilgan.
@@ -146,6 +152,24 @@ export class AuthController {
   @Get('me')
   me(@CurrentUser() user: { userId: string | null; clinicId: string | null; role: string }) {
     return this.svc.me(user);
+  }
+
+  /**
+   * Shaxsiy ko'rinish (UX reja 8-3): rejim + mavzu xodim akkauntiga saqlanadi —
+   * boshqa kompyuterda ham shu ko'rinish. profiles.theme (mavjud ustun).
+   */
+  @AllowWithoutClinic()
+  @Patch('me/theme')
+  updateMyTheme(@CurrentUser() user: { userId: string | null }, @Body() body: unknown) {
+    if (!user.userId) throw new ForbiddenException();
+    const { theme } = z
+      .object({
+        theme: z
+          .string()
+          .regex(/^v2:(system|light|dark|ice):(default|sepia|tea|night|warm|contrast)$/),
+      })
+      .parse(body);
+    return this.svc.updateMyTheme(user.userId, theme);
   }
 
   @Get('onboarding-status')

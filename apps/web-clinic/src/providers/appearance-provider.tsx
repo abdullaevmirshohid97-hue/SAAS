@@ -15,7 +15,110 @@ export type BackgroundSetting =
   | { kind: 'preset'; key: string }
   | { kind: 'custom'; h: number; s: number; l: number };
 
+/**
+ * Ko'zga qulay mavzular (UX reja 8-2). To'liq rang to'plami styles.css'da
+ * (:root.palette-<kalit>). 'night' va 'warm' — qorong'i asosli (rejim 'dark'
+ * bilan qo'llanadi), qolganlari yorug' asosli.
+ */
+export type PaletteKey = 'default' | 'sepia' | 'tea' | 'night' | 'warm' | 'contrast';
+
+export const PALETTES: Array<{
+  key: PaletteKey;
+  label: string;
+  note: string;
+  base: 'light' | 'dark' | 'any';
+  /** Oldindan ko'rish ranglari: fon, yon panel, karta, matn, chiziq, tugma. */
+  swatch: { bg: string; side: string; card: string; ink: string; line: string; primary: string };
+}> = [
+  {
+    key: 'default',
+    label: 'Standart',
+    note: 'tanlangan rejim ranglari',
+    base: 'any',
+    swatch: {
+      bg: '#ffffff',
+      side: '#fafafa',
+      card: '#ffffff',
+      ink: '#18181b',
+      line: '#e4e4e7',
+      primary: '#2563eb',
+    },
+  },
+  {
+    key: 'sepia',
+    label: 'Sepiya',
+    note: 'qog‘oz rangi, ko‘z charchamaydi',
+    base: 'light',
+    swatch: {
+      bg: '#f4ecd8',
+      side: '#ede2c8',
+      card: '#fbf6ea',
+      ink: '#3b2f22',
+      line: '#dccca8',
+      primary: '#8a5a2b',
+    },
+  },
+  {
+    key: 'tea',
+    label: 'Yashil choy',
+    note: 'yumshoq yashil, kam yaltiroq',
+    base: 'light',
+    swatch: {
+      bg: '#e9f2ec',
+      side: '#dfeae3',
+      card: '#f6fbf7',
+      ink: '#1c2b23',
+      line: '#c9dccf',
+      primary: '#2f7d5b',
+    },
+  },
+  {
+    key: 'night',
+    label: 'Tungi ko‘k',
+    note: 'yumshoq qorong‘i, qora emas',
+    base: 'dark',
+    swatch: {
+      bg: '#1a2230',
+      side: '#161d29',
+      card: '#222c3c',
+      ink: '#dbe4f0',
+      line: '#2c384c',
+      primary: '#7aa7ff',
+    },
+  },
+  {
+    key: 'warm',
+    label: 'Kechki iliq',
+    note: 'ko‘k nur kam, tungi navbat uchun',
+    base: 'dark',
+    swatch: {
+      bg: '#231d17',
+      side: '#1d1813',
+      card: '#2d251d',
+      ink: '#f1e4d3',
+      line: '#3a3026',
+      primary: '#f0a35e',
+    },
+  },
+  {
+    key: 'contrast',
+    label: 'Yuqori kontrast',
+    note: 'ko‘rish qiyin bo‘lganlar uchun',
+    base: 'light',
+    swatch: {
+      bg: '#ffffff',
+      side: '#ffffff',
+      card: '#ffffff',
+      ink: '#000000',
+      line: '#000000',
+      primary: '#0033cc',
+    },
+  },
+];
+
 export interface AppearanceSettings {
+  /** Ko'zga qulay mavzu (rang to'plami). */
+  palette: PaletteKey;
   fontFamily: FontFamilyKey;
   fontScale: number;
   fontWeight: FontWeightKey;
@@ -268,6 +371,9 @@ function applyAppearance(s: AppearanceSettings) {
   if (s.fontScale && s.fontScale !== 1) root.style.fontSize = `${Math.round(s.fontScale * 100)}%`;
   else root.style.fontSize = '';
 
+  PALETTES.forEach((p) => root.classList.remove(`palette-${p.key}`));
+  if (s.palette && s.palette !== 'default') root.classList.add(`palette-${s.palette}`);
+
   const bg = s.background;
   if (bg.kind === 'theme') {
     OVERRIDE_KEYS.forEach((k) => root.style.removeProperty(k));
@@ -290,6 +396,7 @@ function applyAppearance(s: AppearanceSettings) {
 const STORAGE_KEY = 'clary-appearance';
 
 export const APPEARANCE_DEFAULTS: AppearanceSettings = {
+  palette: 'default',
   fontFamily: 'default',
   fontScale: 1,
   fontWeight: 'normal',

@@ -9,7 +9,6 @@ import {
   Button,
   CommandPalette,
   NotificationCenter,
-  ThemeToggle,
   Kbd,
   DropdownMenu,
   DropdownMenuTrigger,
@@ -30,6 +29,7 @@ import { DemoBanner } from './demo-banner';
 import { AppUpdateBar } from './app-update-banner';
 import { SoftphoneButton, SoftphoneRoot } from './softphone/softphone';
 import { useCommandPalette } from '@/hooks/use-command-palette';
+import { useThemeSync } from '@/hooks/use-theme-sync';
 import { api } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 import { toast } from 'sonner';
@@ -75,6 +75,8 @@ export function AppShell() {
   const { workspace } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const { open, setOpen, items } = useCommandPalette();
+  // Ko'rinish (rejim + mavzu) akkauntdan — boshqa kompyuterda ham shu (UX 8-3).
+  useThemeSync();
   const [initials, setInitials] = useState('U');
   const [email, setEmail] = useState('');
   const [platformMac, setPlatformMac] = useState(false);
@@ -145,7 +147,6 @@ export function AppShell() {
           </Button>
           <div className="flex-1" />
           <SoftphoneButton />
-          <ThemeToggle compact />
           <ShellNotifications />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

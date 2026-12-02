@@ -33,6 +33,7 @@ import {
   type FontFamilyKey,
 } from '@/providers/appearance-provider';
 import { useNavGroups, orderNavGroups } from '@/hooks/use-nav-groups';
+import { ThemePickerCard } from '@/components/settings/theme-picker';
 
 const FONT_KEYS: FontFamilyKey[] = ['default', 'system', 'serif', 'mono', 'rounded'];
 
@@ -96,8 +97,8 @@ export function SettingsAppearancePage() {
         <div>
           <h1 className="text-xl font-semibold">Ko‘rinish</h1>
           <p className="text-muted-foreground text-sm">
-            Shrift, yozuv hajmi, fon rangi va yon menyu tartibini o‘zingizga moslang. Sozlamalar shu
-            qurilmada (brauzerda) saqlanadi.
+            Rejim, ko‘zga qulay mavzu, shrift, yozuv hajmi, fon va yon menyu tartibi. Rejim va mavzu
+            akkauntingizga saqlanadi; qolganlari — shu qurilmada.
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={reset} className="shrink-0">
@@ -105,6 +106,9 @@ export function SettingsAppearancePage() {
           Tiklash
         </Button>
       </div>
+
+      {/* ── Rejim va mavzu (yuqori paneldan ko'chdi, UX reja 8-1/8-2) ── */}
+      <ThemePickerCard />
 
       {/* ── Til ──────────────────────────────────────────────────── */}
       <Card>

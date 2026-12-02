@@ -230,3 +230,171 @@
     margin: 0;
   }
 }
+
+/* ===========================================================================
+   KO'ZGA QULAY MAVZULAR (UX reja 8-2) — Sozlamalar → Ko'rinish → Mavzu.
+   :root.palette-* (0,2,0) .light/.dark/.ice (0,1,0) dan ustun turadi.
+   night/warm qorong'i asosli — ular bilan birga .dark klassi ham qo'yiladi
+   (Tailwind dark: variantlari ishlashi uchun).
+   =========================================================================== */
+@layer base {
+  :root.palette-sepia {
+    --background: 43 56% 90%;
+    --foreground: 31 27% 18%;
+    --card: 43 69% 95%;
+    --card-foreground: 31 27% 18%;
+    --popover: 43 69% 95%;
+    --popover-foreground: 31 27% 18%;
+    --primary: 30 52% 35%;
+    --primary-foreground: 43 69% 97%;
+    --secondary: 41 45% 85%;
+    --secondary-foreground: 31 27% 18%;
+    --muted: 41 43% 82%;
+    --muted-foreground: 33 21% 32%;
+    --accent: 41 45% 85%;
+    --accent-foreground: 31 27% 18%;
+    --destructive: 0 65% 42%;
+    --destructive-foreground: 0 0% 98%;
+    --success: 150 55% 28%;
+    --success-foreground: 150 60% 96%;
+    --warning: 32 85% 38%;
+    --warning-foreground: 43 90% 95%;
+    --info: 30 52% 35%;
+    --info-foreground: 43 69% 97%;
+    --border: 41 41% 74%;
+    --input: 41 41% 72%;
+    --ring: 30 52% 35%;
+    --brand-gradient-from: 30 52% 35%;
+    --brand-gradient-to: 150 55% 28%;
+  }
+
+  :root.palette-tea {
+    --background: 140 24% 93%;
+    --foreground: 148 21% 14%;
+    --card: 132 45% 97%;
+    --card-foreground: 148 21% 14%;
+    --popover: 132 45% 97%;
+    --popover-foreground: 148 21% 14%;
+    --primary: 154 45% 32%;
+    --primary-foreground: 140 40% 97%;
+    --secondary: 140 22% 88%;
+    --secondary-foreground: 148 21% 14%;
+    --muted: 140 22% 87%;
+    --muted-foreground: 148 14% 32%;
+    --accent: 140 22% 88%;
+    --accent-foreground: 148 21% 14%;
+    --destructive: 0 65% 44%;
+    --destructive-foreground: 0 0% 98%;
+    --success: 154 45% 32%;
+    --success-foreground: 140 40% 97%;
+    --warning: 34 85% 38%;
+    --warning-foreground: 48 96% 95%;
+    --info: 200 60% 35%;
+    --info-foreground: 200 60% 97%;
+    --border: 139 20% 80%;
+    --input: 139 20% 78%;
+    --ring: 154 45% 32%;
+    --brand-gradient-from: 154 45% 32%;
+    --brand-gradient-to: 200 60% 35%;
+  }
+
+  :root.palette-night {
+    --background: 218 30% 15%;
+    --foreground: 214 41% 90%;
+    --card: 217 28% 18%;
+    --card-foreground: 214 41% 90%;
+    --popover: 217 28% 18%;
+    --popover-foreground: 214 41% 90%;
+    --primary: 220 100% 74%;
+    --primary-foreground: 222 47% 11%;
+    --secondary: 218 26% 24%;
+    --secondary-foreground: 214 41% 90%;
+    --muted: 218 26% 23%;
+    --muted-foreground: 215 20% 70%;
+    --accent: 218 26% 25%;
+    --accent-foreground: 214 41% 92%;
+    --destructive: 0 70% 58%;
+    --destructive-foreground: 0 0% 98%;
+    --success: 155 55% 50%;
+    --success-foreground: 160 60% 10%;
+    --warning: 38 90% 60%;
+    --warning-foreground: 38 60% 10%;
+    --info: 220 100% 74%;
+    --info-foreground: 222 47% 11%;
+    --border: 217 27% 25%;
+    --input: 217 27% 27%;
+    --ring: 220 100% 74%;
+    --brand-gradient-from: 220 100% 74%;
+    --brand-gradient-to: 155 55% 50%;
+    color-scheme: dark;
+  }
+
+  :root.palette-warm {
+    --background: 30 21% 11%;
+    --foreground: 34 55% 89%;
+    --card: 30 22% 15%;
+    --card-foreground: 34 55% 89%;
+    --popover: 30 22% 15%;
+    --popover-foreground: 34 55% 89%;
+    --primary: 28 83% 65%;
+    --primary-foreground: 30 30% 10%;
+    --secondary: 30 18% 20%;
+    --secondary-foreground: 34 55% 89%;
+    --muted: 30 18% 21%;
+    --muted-foreground: 33 25% 70%;
+    --accent: 30 18% 22%;
+    --accent-foreground: 34 55% 91%;
+    --destructive: 4 70% 60%;
+    --destructive-foreground: 0 0% 98%;
+    --success: 100 35% 55%;
+    --success-foreground: 100 40% 10%;
+    --warning: 38 85% 60%;
+    --warning-foreground: 38 60% 10%;
+    --info: 28 83% 65%;
+    --info-foreground: 30 30% 10%;
+    --border: 30 21% 21%;
+    --input: 30 21% 23%;
+    --ring: 28 83% 65%;
+    --brand-gradient-from: 28 83% 65%;
+    --brand-gradient-to: 100 35% 55%;
+    color-scheme: dark;
+  }
+
+  :root.palette-contrast {
+    --background: 0 0% 100%;
+    --foreground: 0 0% 0%;
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 0%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 0%;
+    --primary: 225 100% 38%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 0 0% 90%;
+    --secondary-foreground: 0 0% 0%;
+    --muted: 0 0% 92%;
+    --muted-foreground: 0 0% 18%;
+    --accent: 0 0% 88%;
+    --accent-foreground: 0 0% 0%;
+    --destructive: 0 100% 33%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 145 100% 20%;
+    --success-foreground: 0 0% 100%;
+    --warning: 30 100% 30%;
+    --warning-foreground: 0 0% 100%;
+    --info: 225 100% 38%;
+    --info-foreground: 0 0% 100%;
+    --border: 0 0% 20%;
+    --input: 0 0% 10%;
+    --ring: 225 100% 38%;
+    --brand-gradient-from: 225 100% 38%;
+    --brand-gradient-to: 145 100% 20%;
+  }
+  :root.palette-contrast *:focus-visible {
+    outline: 3px solid hsl(225 100% 38%);
+    outline-offset: 2px;
+  }
+  /* Ice rejimidagi fon gradienti mavzular bilan aralashmasin. */
+  :root[class*='palette-'] main {
+    background-image: none;
+  }
+}

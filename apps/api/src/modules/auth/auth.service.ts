@@ -159,6 +159,16 @@ export class AuthService {
 
   // Umumiy klinika sozlamalari (clinics.settings JSONB) — partial merge.
   // Hozircha: reception_pharmacy_enabled (qabulxonada "Dori bilan" tugmasi).
+  async updateMyTheme(userId: string, theme: string) {
+    const { error } = await this.supabase
+      .admin()
+      .from('profiles')
+      .update({ theme })
+      .eq('id', userId);
+    if (error) throw new BadRequestException(error.message);
+    return { ok: true, theme };
+  }
+
   async updateClinicSettings(clinicId: string, patch: Record<string, unknown>) {
     const admin = this.supabase.admin();
     const { data: current } = await admin
